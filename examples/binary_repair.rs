@@ -2,13 +2,36 @@
 //!
 //! Run with: cargo run --example binary_repair
 //!
-//! Demonstrates repairing corrupted PNG, JPEG, WAV, MP3, MP4, and MOV files
-//! using the BinaryRepair trait and auto-detection.
+//! Demonstrates repairing corrupted PNG, JPEG, WebP, WAV, MP3, FLAC, MP4, and MOV
+//! files using the BinaryRepair trait and auto-detection.
 
 use anyrepair::{
     binary_detection::detect_binary_format, create_binary_repairer, create_binary_validator,
     repair_binary, repair_binary_with_format,
 };
+
+fn make_valid_webp() -> Vec<u8> {
+    let payload = [0x2F, 0x00, 0x00, 0x00]; // VP8L signature + minimal header
+    let mut w = Vec::new();
+    w.extend_from_slice(b"RIFF");
+    w.extend_from_slice(&((4 + 8 + payload.len()) as u32).to_le_bytes());
+    w.extend_from_slice(b"WEBP");
+    w.extend_from_slice(b"VP8L");
+    w.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    w.extend_from_slice(&payload);
+    w
+}
+
+fn make_valid_flac() -> Vec<u8> {
+    let mut f = Vec::new();
+    f.extend_from_slice(b"fLaC");
+    f.push(0x80); // last-block flag + STREAMINFO type 0
+    f.extend_from_slice(&[0x00, 0x00, 0x22]); // 34 as 24-bit BE length
+    f.extend_from_slice(&[0u8; 34]); // STREAMINFO body
+    f.extend_from_slice(&[0xFF, 0xF8]); // frame sync
+    f.extend_from_slice(&[0xAA; 40]);
+    f
+}
 
 fn main() {
     println!("=== AnyRepair Binary Media Repair Examples ===\n");
@@ -116,6 +139,37 @@ fn main() {
         repaired.len()
     );
 
+    // ─── WebP ──────────────────────────────────────────────────────────────
+    println!("--- WebP Repair ---");
+    let mut corrupted_webp = make_valid_webp();
+    println!("Corruption: wrong RIFF size field");
+    corrupted_webp[4] = 0;
+    corrupted_webp[5] = 0;
+
+    let repaired = repair_binary_with_format(&corrupted_webp, "webp").unwrap();
+    let validator = create_binary_validator("webp").unwrap();
+    println!(
+        "Repaired valid: {} ({} -> {} bytes)\n",
+        validator.is_valid(&repaired),
+        corrupted_webp.len(),
+        repaired.len()
+    );
+
+    // ─── FLAC ──────────────────────────────────────────────────────────────
+    println!("--- FLAC Repair ---");
+    let mut corrupted_flac = make_valid_flac();
+    println!("Corruption: case-damaged fLaC signature");
+    corrupted_flac[0..4].copy_from_slice(b"FLAC");
+
+    let repaired = repair_binary_with_format(&corrupted_flac, "flac").unwrap();
+    let validator = create_binary_validator("flac").unwrap();
+    println!(
+        "Repaired valid: {} ({} -> {} bytes)\n",
+        validator.is_valid(&repaired),
+        corrupted_flac.len(),
+        repaired.len()
+    );
+
     // ─── Using the trait directly ──────────────────────────────────────────
     println!("--- Using BinaryRepair trait directly ---");
     let png = make_valid_png();
@@ -133,8 +187,10 @@ fn main() {
     let samples: &[(&str, &[u8])] = &[
         ("PNG", &make_valid_png()),
         ("JPEG", &make_valid_jpeg()),
+        ("WEBP", &make_valid_webp()),
         ("WAV", &make_valid_wav()),
         ("MP3", &make_valid_mp3()),
+        ("FLAC", &make_valid_flac()),
         ("MP4", &make_valid_mp4()),
     ];
 

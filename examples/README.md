@@ -221,7 +221,6 @@ server.process_tool_call("repair_json", input)?;
 ### Scenario 2: Validate Configuration Files
 
 ```rust
-let config = "name = \"app\"\nversion = \"1.0\"";
 let input = r#"{"content": "name = \"app\"\nversion = \"1.0\"", "format": "toml"}"#;
 server.process_tool_call("validate", &input)?;
 ```

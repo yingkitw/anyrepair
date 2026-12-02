@@ -341,7 +341,13 @@ impl RepairStrategy for FixMissingQuotesStrategy {
             match parse_csv_fields(trimmed) {
                 Ok(fields) => out.push(format_csv_line(&fields)),
                 Err(_) => {
-                    if trimmed.contains(' ') && trimmed.contains(',') {
+                    // Lines already carrying quotes are not this strategy's
+                    // to fix — wrapping them again starts a quote-escape
+                    // ping-pong that never converges.
+                    if !trimmed.starts_with('"')
+                        && trimmed.contains(' ')
+                        && trimmed.contains(',')
+                    {
                         out.push(format!("\"{}\"", trimmed));
                     } else {
                         out.push(trimmed.to_string());
@@ -430,12 +436,17 @@ impl RepairStrategy for AddHeadersStrategy {
         if first_line.chars().any(|c| c.is_ascii_digit())
             || (!first_line.contains('"') && first_line.contains(','))
         {
-            // Add generic headers
             let column_count = first_line.matches(',').count() + 1;
             let headers: Vec<String> = (1..=column_count)
                 .map(|i| format!("column_{}", i))
                 .collect();
             let header_line = headers.join(",");
+
+            // Idempotency: the generated header contains digits ("column_1"),
+            // so without this check the strategy would re-add it forever.
+            if first_line == header_line {
+                return Ok(content.to_string());
+            }
 
             let mut result = vec![header_line];
             result.extend(lines.iter().map(|s| s.to_string()));

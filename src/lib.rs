@@ -19,18 +19,23 @@ pub mod mcp_server;
 mod pattern;
 pub mod repairer_base;
 pub mod streaming;
+
+/// Kani bounded model-checking proofs (verified with `cargo kani`; not
+/// compiled in normal builds).
+#[cfg(kani)]
+mod proofs;
 pub mod toml;
 pub mod traits;
 pub mod video;
 pub mod xml;
 pub mod yaml;
 
-pub use audio::{Mp3Repairer, WavRepairer};
+pub use audio::{FlacRepairer, Mp3Repairer, WavRepairer};
 pub use binary_detection::{detect_binary_format, is_binary_format, BinaryDetectionResult};
 pub use binary_traits::{BinaryRepair, BinaryValidator};
 pub use diff::DiffRepairer;
 pub use error::{RepairError, Result};
-pub use image::{JpegRepairer, PngRepairer};
+pub use image::{JpegRepairer, PngRepairer, WebpRepairer};
 pub use json::JsonRepairer;
 pub use key_value::{EnvRepairer, IniRepairer, PropertiesRepairer};
 pub use mcp_server::AnyrepairMcpServer;
@@ -54,7 +59,7 @@ pub const SUPPORTED_FORMATS: &[&str] = &[
 ];
 
 /// All binary (media) format identifiers supported by anyrepair.
-pub const BINARY_FORMATS: &[&str] = &["png", "jpeg", "wav", "mp3", "mp4", "mov"];
+pub use binary_detection::BINARY_FORMATS;
 
 /// Normalize a format alias to its canonical name.
 /// Accepts case-insensitive matches and common aliases (`yml` → `yaml`, `md` → `markdown`, `jpg` → `jpeg`).
@@ -199,8 +204,10 @@ pub fn create_binary_repairer(format: &str) -> Result<Box<dyn BinaryRepair>> {
     match n {
         "png" => Ok(Box::new(image::PngRepairer::new())),
         "jpeg" => Ok(Box::new(image::JpegRepairer::new())),
+        "webp" => Ok(Box::new(image::WebpRepairer::new())),
         "wav" => Ok(Box::new(audio::WavRepairer::new())),
         "mp3" => Ok(Box::new(audio::Mp3Repairer::new())),
+        "flac" => Ok(Box::new(audio::FlacRepairer::new())),
         "mp4" => Ok(Box::new(video::Mp4Repairer::new())),
         "mov" => Ok(Box::new(video::MovRepairer::new())),
         other => Err(RepairError::FormatDetection(format!(
@@ -216,8 +223,10 @@ pub fn create_binary_validator(format: &str) -> Result<Box<dyn BinaryValidator>>
     match n {
         "png" => Ok(Box::new(image::PngValidator)),
         "jpeg" => Ok(Box::new(image::JpegValidator)),
+        "webp" => Ok(Box::new(image::WebpValidator)),
         "wav" => Ok(Box::new(audio::WavValidator)),
         "mp3" => Ok(Box::new(audio::Mp3Validator)),
+        "flac" => Ok(Box::new(audio::FlacValidator)),
         "mp4" => Ok(Box::new(video::Mp4Validator)),
         "mov" => Ok(Box::new(video::Mp4Validator)),
         other => Err(RepairError::FormatDetection(format!(

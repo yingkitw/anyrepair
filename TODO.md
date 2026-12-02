@@ -2,6 +2,30 @@
 
 ## Recently Completed ✅
 
+### Formal validation (2026-12-01)
+- [x] **Formal-invariants suite** (`tests/formal_invariants.rs`, 14 tests) — bounded exhaustive verification (16-symbol alphabets: all formats ≤ len 3, JSON ≤ len 4), exhaustive single-fault binary corruption, exhaustive single-deletion damage model, FLAC/RIFF tiny-input idempotency sweeps, proptest convergence/determinism laws
+- [x] **Kani proofs** (`src/proofs.rs`, `cargo kani`) — detection soundness, panic freedom of detection/chunk walkers/pattern helpers, repair idempotency; `cfg(kani)` registered in Cargo `[lints]`
+- [x] **Miri** clean on byte-manipulation modules (image/audio/binary_detection/pattern/json/json_util/streaming/format_detection); formal suite passes with `-C overflow-checks=on` release
+- [x] **8 real bugs found & fixed** — XML divergent closer-rewriting, CSV quote ping-pong + divergent header rows, JSON comma/dot/prose-byte-length/brace-wrap idempotency, diff header layering, WebP/WAV/MP3 validators weaker than their repairers (now chunk-walking, spec-exact)
+- [x] **SPEC.md "Formal validation" section** — invariants I1–I6, evidence tiers, documented deviations (MP3 trailing-null normalization; stabilization scope)
+- [x] Tests 637 → **651**; clippy 0 warnings; all pre-existing suites green throughout
+
+### WebP + FLAC media repair (2026-12-01)
+- [x] **WebP** — `WebpRepairer`/`WebpValidator` in `src/image.rs` (RIFF container: tag case fixes, size recompute, chunk clamping; opaque payloads never dropped)
+- [x] **FLAC** — `FlacRepairer`/`FlacValidator` in `src/audio.rs` (signature case fix, metadata-block length clamping + is-last flag; valid/foreign data untouched)
+- [x] **Detection** — `binary_detection.rs`: webp (RIFF+WEBP, case-variant 0.8), flac (`fLaC`, case-variant 0.8); `BINARY_FORMATS` deduped to a single source re-exported by `lib.rs`
+- [x] **CLI + example** — help text updated; `binary_repair.rs` demo sections; `repair-binary --format webp|flac` end-to-end smoke tested
+- [x] **Tests** — 602 → **637** (16 unit, 10 integration, 9 comprehensive); clippy 0 warnings
+- [x] **Docs synced** — README, SPEC, ARCHITECTURE, docs/* (incl. `docs/index.html` stats, missed by the .md-only audit)
+
+### Docs audit & sync (2026-12-01)
+- [x] **Full markdown audit** — verified every claim against code and `cargo test`
+- [x] **Test counts resynced** — 596/578/235/217/361 → **602** (241 unit + 20 `src/main.rs` + 341 integration) across README, SPEC, ARCHITECTURE, `docs/INDEX.md`, `docs/TEST_SUMMARY.md`, `docs/ARCHITECTURE.md`, `docs/MCP_IMPLEMENTATION.md`, MEMORY
+- [x] **Streaming API examples fixed** — `process(..., Some("json"))` → `process(..., "json")` (signature takes `&str`; `"auto"` sentinel) in README + SPEC
+- [x] **CHANGELOG** — added missing `[0.2.12]` entry; 0.2.9 test count aligned to 450
+- [x] **Accuracy fixes** — MCP error message (`missing field 'content'`), removed false "caching" claim (`docs/MCP_SERVER.md`), `create_binary_validator` added to SPEC API list, AGENTS.md trait naming (`Repair`, not `Repairer`)
+- [x] **Verification** — `cargo test`: 602/602 passing
+
 ### Docs hub & doc sync (2026-11-13)
 - [x] **`docs/index.html`** — crate-first HTML hub (crates.io, docs.rs, library hero, lib/CLI/MCP surfaces)
 - [x] **Doc alignment** — README, `docs/INDEX.md`, `docs/TEST_SUMMARY.md`, SPEC version/test counts → **0.2.12** / **596 tests**
@@ -55,8 +79,8 @@
 ### Formats
 - [ ] **Protobuf** — Binary/text protobuf repair (research scope)
 - [x] **Media formats** — PNG, JPEG, WAV, MP3, MP4, MOV (v0.2.10)
-- [ ] **WebP** — RIFF-based image format
-- [ ] **FLAC** — Free Lossless Audio Codec
+- [x] **WebP** — RIFF-based image format (unreleased: `WebpRepairer`, detection, CLI, tests)
+- [x] **FLAC** — Free Lossless Audio Codec (unreleased: `FlacRepairer`, detection, CLI, tests)
 - [ ] **WebM/MKV** — Matroska container format
 
 ### Repair quality

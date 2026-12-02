@@ -503,7 +503,7 @@ USAGE:\n    {prog} [OPTIONS] <SUBCOMMAND>\n\
 \n\
 OPTIONS:\n    -v, --verbose    Verbose output\n    -q, --quiet      Suppress non-error output\n    -h, --help       Print help\n    -V, --version    Print version\n\
 \n\
-SUBCOMMANDS:\n    repair           Repair content (auto-detects format, or use --format)\n    validate         Validate content without repairing\n    batch            Process batch files in a directory\n    stream           Stream repair for large files\n    repair-binary    Repair binary/media files (PNG, JPEG, WAV, MP3, MP4, MOV)\n    help             Print this help message\n\
+SUBCOMMANDS:\n    repair           Repair content (auto-detects format, or use --format)\n    validate         Validate content without repairing\n    batch            Process batch files in a directory\n    stream           Stream repair for large files\n    repair-binary    Repair binary/media files (PNG, JPEG, WebP, WAV, MP3, FLAC, MP4, MOV)\n    help             Print this help message\n\
 \n\
 Run `{prog} <SUBCOMMAND> --help` for subcommand-specific options.",
         env!("CARGO_PKG_VERSION")
@@ -537,5 +537,5 @@ OPTIONS:\n    -i, --input <FILE>      Input file (stdin if not provided)\n    -o
 fn usage_repair_binary() -> &'static str {
     "USAGE: anyrepair repair-binary [OPTIONS] [FILE]\n\
 \n\
-OPTIONS:\n    [FILE]                  Input file path (or --input, stdin if not provided)\n    -i, --input <FILE>      Input file (stdin if not provided)\n    -o, --output <FILE>     Output file (stdout if not provided)\n    -f, --format <FORMAT>   Format: png, jpeg, wav, mp3, mp4, mov (auto-detect if not provided)\n        --dry-run           Show what would be repaired without writing output"
+OPTIONS:\n    [FILE]                  Input file path (or --input, stdin if not provided)\n    -i, --input <FILE>      Input file (stdin if not provided)\n    -o, --output <FILE>     Output file (stdout if not provided)\n    -f, --format <FORMAT>   Format: png, jpeg, webp, wav, mp3, flac, mp4, mov (auto-detect if not provided)\n        --dry-run           Show what would be repaired without writing output"
 }

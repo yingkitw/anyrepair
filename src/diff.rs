@@ -208,6 +208,13 @@ impl Validator for DiffValidator {
             return false;
         }
 
+        // Unified diffs are line-oriented: a missing trailing newline is
+        // damage (the repairer fixes it), so validation must require it —
+        // otherwise repair would modify input its own validator accepts.
+        if !content.ends_with('\n') {
+            return false;
+        }
+
         let lines: Vec<&str> = content.lines().collect();
         if lines.is_empty() {
             return false;
@@ -263,6 +270,10 @@ impl Validator for DiffValidator {
         if content.trim().is_empty() {
             errors.push("Empty diff content".to_string());
             return errors;
+        }
+
+        if !content.ends_with('\n') {
+            errors.push("Missing trailing newline".to_string());
         }
 
         let lines: Vec<&str> = content.lines().collect();
@@ -552,10 +563,14 @@ impl RepairStrategy for FixMissingFileHeadersStrategy {
                 result.push(line.to_string());
             }
 
-            // If no hunk found, add headers at the beginning
+            // If no hunk found, add headers at the beginning — and include a
+            // minimal hunk header so one repair pass reaches the diff fixpoint
+            // (previously the hunk was only added on the *next* pass, making
+            // repair non-idempotent on header-less content).
             if !found_hunk {
                 result.insert(0, "+++ b/file".to_string());
                 result.insert(0, "--- a/file".to_string());
+                result.insert(2, "@@ -1,1 +1,1 @@".to_string());
             }
         } else {
             // Copy all lines as-is
@@ -568,7 +583,9 @@ impl RepairStrategy for FixMissingFileHeadersStrategy {
     }
 
     fn priority(&self) -> u8 {
-        6
+        // Runs first: file headers (and a minimal hunk when none exists) must
+        // exist before line-prefix/range strategies interpret the content.
+        11
     }
 
     fn name(&self) -> &str {

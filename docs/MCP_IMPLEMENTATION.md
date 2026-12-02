@@ -148,7 +148,7 @@ Add to `claude_desktop_config.json`:
 - `test_mcp_server_has_repair_tools` - Tool availability
 - `test_mcp_server_repair_json` - JSON repair functionality
 
-**Total Tests:** 578/578 passing ✅
+**Total Tests:** 651/651 passing ✅
 
 ## Performance Characteristics
 
@@ -262,7 +262,7 @@ To add a new tool:
 
 ### Versioning
 
-- MCP Server version: 0.2.11 (matches anyrepair version)
+- MCP Server version: 0.2.12 (matches anyrepair version)
 - Protocol version: 1.0
 - Backward compatible with previous versions
 

@@ -143,7 +143,7 @@ Common issues, error messages, and fixes when using anyrepair.
 
 **Fix:** Test with: `echo '{"tool":"repair","input":{"content":"{\"key\":\"value\"}"}}' | anyrepair-mcp`
 
-### MCP repair returns "missing 'content' field"
+### MCP repair returns "missing field 'content'"
 
 **Cause:** The input JSON object doesn't have a `content` field.
 

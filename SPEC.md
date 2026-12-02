@@ -4,7 +4,7 @@
 
 AnyRepair is a deterministic, heuristic-based Rust library and CLI for repairing malformed structured data. It uses pattern matching and ordered repair strategies—no machine learning and no external API calls.
 
-**Current version:** 0.2.12 (Rust edition 2024).
+**Current version:** 0.2.13 (Rust edition 2024).
 
 ## Supported formats
 
@@ -22,8 +22,10 @@ AnyRepair is a deterministic, heuristic-based Rust library and CLI for repairing
 | Env | `key_value.rs` | `.env` | Yes |
 | PNG | `image.rs` | — | Yes (magic bytes) |
 | JPEG | `image.rs` | `jpg` | Yes (magic bytes) |
+| WebP | `image.rs` | — | Yes (magic bytes) |
 | WAV | `audio.rs` | — | Yes (magic bytes) |
 | MP3 | `audio.rs` | — | Yes (magic bytes) |
+| FLAC | `audio.rs` | — | Yes (magic bytes) |
 | MP4 | `video.rs` | — | Yes (magic bytes) |
 | MOV | `video.rs` | — | Yes (magic bytes) |
 
@@ -39,6 +41,7 @@ pub fn normalize_format(format: &str) -> &str;
 pub fn create_repairer(format: &str) -> Result<Box<dyn Repair>>;
 pub fn create_validator(format: &str) -> Result<Box<dyn Validator>>;
 pub fn create_binary_repairer(format: &str) -> Result<Box<dyn BinaryRepair>>;
+pub fn create_binary_validator(format: &str) -> Result<Box<dyn BinaryValidator>>;
 pub fn detect_format(content: &str) -> Option<&'static str>;
 pub fn detect_format_with_confidence(content: &str) -> Option<DetectionResult>;
 pub fn detect_binary_format(data: &[u8]) -> Option<BinaryDetectionResult>;
@@ -140,7 +143,7 @@ anyrepair repair-binary [FILE] [--format <fmt>] [--dry-run] [--input <file>] [--
 
 ```rust
 let processor = StreamingRepair::with_buffer_size(65536);
-processor.process(reader, &mut writer, Some("json"))?;
+processor.process(reader, &mut writer, "json")?;
 ```
 
 ## Python-compatible JSON API
@@ -174,6 +177,55 @@ pub enum RepairError {
 
 Public functions return `crate::Result<T>` (`Result<T, RepairError>`).
 
+## Formal validation
+
+The repair pipeline's contract is machine-checked in `tests/formal_invariants.rs`
+(native) and `src/proofs.rs` (Kani bounded model checking, `cargo kani`).
+
+### Invariants
+
+| ID | Law | Scope |
+|----|-----|-------|
+| I1 | `valid(x) ⟹ repair(x) == x` (modulo surrounding whitespace) | canonical docs/fixtures; conditional on the validator |
+| I2 | `repair(repair(x)) == repair(x)` | binary repair; fixpoints of all pipelines |
+| I3 | repair never panics (no OOB, overflow, unwrap) | all inputs in scope |
+| I4 | determinism: fresh instances agree | all inputs in scope |
+| I5 | bounded growth: output ≤ input + 64 B (scaffold) / + 32 B (binary) | all inputs in scope |
+| I6 | totality: empty text → empty; empty binary → `Err` | all formats |
+
+For multi-layer garbage repair the exact law is **stabilization**: repair converges
+to an idempotent fixpoint within 4 passes (verified exhaustively and by proptest).
+
+### Evidence tiers
+
+1. **Bounded exhaustive verification** — every string over a 16-symbol alphabet to
+   length 3 (all formats) and length 4 (JSON); a passing run is a proof by complete
+   case analysis for that scope.
+2. **Single-fault completeness** — every single-byte corruption (all positions ×
+   `{0x00, 0xFF, 0x41}`) of every canonical binary fixture, through detection,
+   explicit repair, validation, and idempotency.
+3. **Single-deletion completeness** — every one-character deletion of every canonical
+   text document (realistic damage model), convergence-checked.
+4. **Property-based falsification** — proptest laws over arbitrary Unicode strings
+   and arbitrary byte vectors.
+5. **Kani bounded model checking** (`cargo kani`, `src/proofs.rs`) — symbolic proofs:
+   detection soundness (high-confidence detection ⟹ exact magic bytes), panic freedom
+   of the detection walker and the WebP/WAV/FLAC chunk walkers and the byte-level
+   pattern helpers, and idempotency of container repair, for all inputs within bounds.
+6. **Miri** (`cargo +nightly miri test --lib <module>`) — UB/out-of-bounds checks on
+   the byte-manipulation modules; **overflow-checks** on in release
+   (`RUSTFLAGS="-C overflow-checks=on" cargo test --release`).
+
+### Known deviations
+
+- **MP3**: `Mp3Repairer` normalizes trailing null padding that `Mp3Validator`
+  deliberately does not pin (audio bytes are indistinguishable from padding), so I1
+  excludes MP3. The validator still rejects ID3 tags whose declared size overruns the
+  file and tag-only files without any frame sync.
+- **Stabilization scope**: degenerate non-JSON fragments (e.g. `"}{"`) may need more
+  than one pass to reach a fixpoint because strategies gate on structural context;
+  the convergence law covers them instead of exact single-pass idempotency.
+
 ## Design principles
 
 - **DRY:** Central registry for dispatch.
@@ -187,7 +239,7 @@ Public functions return `crate::Result<T>` (`Result<T, RepairError>`).
 
 | Category | Count | Location |
 |----------|------:|----------|
-| Library / module tests | 217 | `src/lib.rs` + modules |
+| Library / module tests | 257 | `src/lib.rs` + modules |
 | Binary (CLI handlers) | 20 | `src/main.rs` |
 | CLI | 15 | `tests/cli_tests.rs` |
 | Integration | 21 | `tests/integration_tests.rs` |
@@ -199,10 +251,11 @@ Public functions return `crate::Result<T>` (`Result<T, RepairError>`).
 | Complex damage | 18 | `tests/complex_damage_tests.rs` |
 | Complex streaming | 18 | `tests/complex_streaming_tests.rs` |
 | Corpus | 17 | `tests/corpus_tests.rs` |
-| Binary integration | 23 | `tests/binary_tests.rs` |
-| Binary comprehensive | 65 | `tests/binary_comprehensive_tests.rs` |
+| Binary integration | 33 | `tests/binary_tests.rs` |
+| Binary comprehensive | 74 | `tests/binary_comprehensive_tests.rs` |
 | Golden master | 26 | `tests/golden_master_tests.rs` |
-| **Total** | **596** | `cargo test` |
+| Formal invariants | 14 | `tests/formal_invariants.rs` |
+| **Total** | **651** | `cargo test` |
 
 ## Dependencies (runtime)
 
@@ -223,7 +276,7 @@ src/
 ├── error.rs
 ├── json.rs, yaml.rs, markdown.rs, xml.rs, toml.rs, csv.rs, diff.rs
 ├── key_value.rs          # ini, properties, env
-├── image.rs, audio.rs, video.rs   # binary media repairers (PNG/JPEG, WAV/MP3, MP4/MOV)
+├── image.rs, audio.rs, video.rs   # binary media repairers (PNG/JPEG/WebP, WAV/MP3/FLAC, MP4/MOV)
 ├── binary_detection.rs   # magic-bytes detection
 ├── binary_traits.rs      # BinaryRepair, BinaryValidator
 ├── streaming.rs

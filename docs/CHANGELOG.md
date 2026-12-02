@@ -5,6 +5,46 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.13] - 2026-12-02
+
+### Added
+- **WebP repair** — `WebpRepairer` (`image.rs`): corrupted `RIFF`/`WEBP` tag case repair, RIFF size-field recompute, chunk-size clamping for truncated chunks; opaque payloads preserved byte-for-byte
+- **FLAC repair** — `FlacRepairer` (`audio.rs`): `fLaC` signature case repair, truncated metadata-block length clamping with is-last flag fix; valid files and foreign data pass through unchanged
+- **Binary format detection** — `webp` (RIFF+WEBP, incl. case-variant at 0.8) and `flac` (`fLaC` exact + case-variant); `BINARY_FORMATS` now 8 entries, single-sourced in `binary_detection.rs`
+- **Public API** — `WebpRepairer`/`FlacRepairer` re-exports; `--format WEBP` case-insensitive via `normalize_format`
+- CLI `repair-binary` help text and `cargo run --example binary_repair` WebP/FLAC demos
+- **651 tests** (was 602): 16 unit (WebP/FLAC/detection), 10 binary integration, 9 comprehensive; round-trip, idempotency, corruption, and never-panics coverage
+
+### Formal validation (2026-12-01)
+
+- **Formal-invariants suite** (`tests/formal_invariants.rs`, 14 tests): bounded exhaustive verification over 16-symbol alphabets (all formats ≤ len 3, JSON ≤ len 4), exhaustive single-fault binary corruption (all positions × {0x00, 0xFF, 0x41} per fixture), exhaustive single-deletion damage model, FLAC/RIFF tiny-input idempotency sweeps, and proptest convergence/determinism laws
+- **Kani bounded model-checking proofs** (`src/proofs.rs`, `cargo kani`): detection soundness (high-confidence ⟹ exact magic bytes), panic freedom of the binary detection walker and WebP/WAV/FLAC chunk walkers and byte-level pattern helpers, idempotency of container repair — all with symbolic inputs within bounds
+- **Miri UB checks** clean over the byte-manipulation modules; formal suite passes with `-C overflow-checks=on` in release
+- **Invariant violations found and fixed** (8):
+  1. `json::StripTrailingContentStrategy` kept appending structural chars after the JSON end → unbalanced output, non-idempotent
+  2. `json::fix_trailing_commas` stripped one comma per pass (",,}" ping-pong) → now convergent
+  3. `json::fix_trailing_dots` missed end-of-input dots → landed one pass late
+  4. `json::AddMissingBraces` wrapped brace-bearing garbage into unbalanced output; bumped above content-level fixes so structure precedes content
+  5. `json::ExtractJsonFromProse` counted prose words in **bytes** — any single 3-byte CJK char counted as prose → now char-counted
+  6. `toml::AddTableHeadersStrategy` re-added `[root]` every pass; `csv::AddHeadersStrategy` re-added `column_1` forever (divergent growth); `csv::FixMissingQuotes` re-wrapped already-quoted lines — all now guarded idempotent
+  7. `diff::FixMissingFileHeaders` layered headers/hunks across passes (now one pass) and `DiffValidator` accepted non-newline-terminated diffs the repairer fixes
+  8. Binary validators aligned with repairers: WAV now walks chunks and requires the mandatory `fmt ` chunk; WebP requires full chunk accounting; MP3 rejects overrunning ID3 sizes and tag-only files without frame sync; XML tag walker now recognizes closing tags and skips declarations (was rewriting closers forever — unbounded growth)
+
+### Changed
+- `lib.rs` re-exports `binary_detection::BINARY_FORMATS` instead of duplicating the list (single source of truth)
+
+## [0.2.12] - 2026-11-13
+
+### Added
+- **Crate-first docs hub** — `docs/index.html` (crates.io / docs.rs positioning), `docs/INDEX.md` companion index
+- **Scoped mutation testing** — `.cargo/mutants.toml`, `docs/MUTATION_TESTING.md` playbook, `mutation_guard_*` unit tests for format-detection heuristics (`repairer_base`: 0 missed mutants)
+
+### Changed
+- **JSON hot-path performance** — byte-oriented `&[u8]` scanning via shared helpers in `pattern.rs`, substring fast paths, reduced allocations; ~19% faster on malformed-input paths, valid-input paths unchanged
+- **Structural dedup** — macro-generated text-format dispatch in `lib.rs` (constructor/validator/explain paths in one place)
+- **Documentation resync** — README, SPEC, ARCHITECTURE, `docs/*`
+- Test count **578 → 602** (unit 217 → 241)
+
 ## [0.2.11] - 2026-08-18
 
 ### Added
@@ -32,7 +72,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **MCP server version** — `anyrepair-mcp` now reports `env!("CARGO_PKG_VERSION")` instead of a stale hardcoded string
 
 ### Changed
-- Documentation synced for v0.2.9 (README, TODO, SPEC); test count **432**
+- Documentation synced for v0.2.9 (README, TODO, SPEC); test count **450**
 
 ## [0.2.8] - 2026-07-04
 
@@ -308,6 +348,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Basic CLI interface
 - Comprehensive test suite
 
+[0.2.13]: https://github.com/yingkitw/anyrepair/compare/v0.2.12...v0.2.13
+[0.2.12]: https://github.com/yingkitw/anyrepair/compare/v0.2.11...v0.2.12
 [0.2.11]: https://github.com/yingkitw/anyrepair/compare/v0.2.9...v0.2.11
 [0.2.9]: https://github.com/yingkitw/anyrepair/compare/v0.2.8...v0.2.9
 [0.2.8]: https://github.com/yingkitw/anyrepair/compare/v0.2.7...v0.2.8

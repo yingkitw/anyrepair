@@ -1,8 +1,9 @@
-//! Image file repair — PNG and JPEG.
+//! Image file repair — PNG, JPEG, and WebP.
 //!
 //! Repair strategies operate at the container/chunk level:
 //! - **PNG**: Fix chunk CRCs, add missing IEND, truncate after IEND, fix IHDR dimensions.
 //! - **JPEG**: Add missing EOI marker, fix truncated SOS data, remove trailing garbage.
+//! - **WebP**: Fix RIFF header and WEBP tag, clamp chunk sizes, recompute the RIFF size.
 
 use crate::binary_traits::{BinaryRepair, BinaryValidator};
 use crate::error::{RepairError, Result};
@@ -373,6 +374,177 @@ impl BinaryRepair for JpegRepairer {
     }
 }
 
+// ─── WebP ──────────────────────────────────────────────────────────────────
+
+const WEBP_RIFF: [u8; 4] = *b"RIFF";
+const WEBP_TAG: [u8; 4] = *b"WEBP";
+
+/// WebP repairer (RIFF container with a `WEBP` tag and `VP8*`/`ALPH`/`ANIM` chunks).
+///
+/// Mirrors the WAV RIFF handling: fix the container tags, clamp chunk sizes to
+/// the available data, and recompute the RIFF size. Compressed image payloads
+/// are never synthesized — if no recognizable chunks exist, only the header is
+/// fixed so existing data is preserved byte-for-byte.
+pub struct WebpRepairer;
+
+impl Default for WebpRepairer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl WebpRepairer {
+    pub fn new() -> Self {
+        Self
+    }
+
+    fn fix_header(data: &[u8]) -> Vec<u8> {
+        if data.len() < 12 {
+            return data.to_vec();
+        }
+        let mut result = data.to_vec();
+        // Fix RIFF tag
+        if result[0..4] != WEBP_RIFF && result[0..4].eq_ignore_ascii_case(&WEBP_RIFF) {
+            result[0..4].copy_from_slice(&WEBP_RIFF);
+        } else if result[0..4] != WEBP_RIFF && result[8..12].eq_ignore_ascii_case(&WEBP_TAG) {
+            // Has WEBP tag but wrong RIFF tag
+            result[0..4].copy_from_slice(&WEBP_RIFF);
+        }
+        // Fix WEBP tag (case variants only — never overwrite unrelated bytes)
+        if result.len() >= 12
+            && result[8..12] != WEBP_TAG
+            && result[8..12].eq_ignore_ascii_case(&WEBP_TAG)
+        {
+            result[8..12].copy_from_slice(&WEBP_TAG);
+        }
+        // Fix file size in RIFF header (offset 4, should be file_size - 8)
+        if result.len() >= 8 {
+            let size = (result.len() - 8) as u32;
+            result[4..8].copy_from_slice(&size.to_le_bytes());
+        }
+        result
+    }
+
+    fn fix_chunks(data: &[u8]) -> Vec<u8> {
+        if data.len() < 12 {
+            return data.to_vec();
+        }
+        let mut result = data[..12].to_vec(); // RIFF header + WEBP tag
+        let mut pos = 12;
+
+        while pos + 8 <= data.len() {
+            let chunk_id = &data[pos..pos + 4];
+            let chunk_size = u32::from_le_bytes([
+                data[pos + 4],
+                data[pos + 5],
+                data[pos + 6],
+                data[pos + 7],
+            ]) as usize;
+
+            // Clamp chunk size to the available data (truncated chunk)
+            let actual_data_end = pos + 8 + chunk_size;
+            let available_end = actual_data_end.min(data.len());
+            let actual_size = available_end - (pos + 8);
+
+            result.extend_from_slice(chunk_id);
+            result.extend_from_slice(&(actual_size as u32).to_le_bytes());
+            if pos + 8 < data.len() {
+                result.extend_from_slice(&data[pos + 8..available_end]);
+            }
+
+            // RIFF chunks pad to even boundaries
+            if !actual_size.is_multiple_of(2) && actual_data_end <= data.len() {
+                result.push(0);
+            }
+
+            pos = actual_data_end;
+            if pos % 2 != 0 {
+                pos += 1; // Skip padding byte
+            }
+        }
+
+        // No recognizable chunk structure — keep the header-fixed input as-is
+        // rather than dropping payload bytes we cannot interpret.
+        if result.len() == 12 && data.len() > 12 {
+            return data.to_vec();
+        }
+
+        // Recompute RIFF size
+        let size = (result.len() - 8) as u32;
+        result[4..8].copy_from_slice(&size.to_le_bytes());
+
+        result
+    }
+}
+
+pub struct WebpValidator;
+
+impl BinaryValidator for WebpValidator {
+    fn is_valid(&self, data: &[u8]) -> bool {
+        if data.len() < 12 {
+            return false;
+        }
+        if data[0..4] != WEBP_RIFF || data[8..12] != WEBP_TAG {
+            return false;
+        }
+        // RIFF size must match the actual file size
+        let riff_size = u32::from_le_bytes([data[4], data[5], data[6], data[7]]) as usize;
+        if riff_size != data.len() - 8 {
+            return false;
+        }
+        // Chunks must exactly account for the remaining bytes. A walk that
+        // stops short means trailing/unaccounted bytes — structurally damaged
+        // even though the container header looks fine.
+        let mut pos = 12usize;
+        loop {
+            if pos == data.len() {
+                return true;
+            }
+            if pos + 8 > data.len() {
+                return false;
+            }
+            let chunk_size = u32::from_le_bytes([
+                data[pos + 4],
+                data[pos + 5],
+                data[pos + 6],
+                data[pos + 7],
+            ]) as usize;
+            pos += 8 + chunk_size;
+            // Odd-sized chunks carry one padding byte (not counted in the size)
+            if !chunk_size.is_multiple_of(2) && pos < data.len() {
+                pos += 1;
+            }
+            if pos > data.len() {
+                return false;
+            }
+        }
+    }
+}
+
+impl BinaryRepair for WebpRepairer {
+    fn repair(&mut self, data: &[u8]) -> Result<Vec<u8>> {
+        if data.is_empty() {
+            return Err(RepairError::BinaryRepair("Empty input".to_string()));
+        }
+        let fixed_header = Self::fix_header(data);
+        Ok(Self::fix_chunks(&fixed_header))
+    }
+
+    fn needs_repair(&self, data: &[u8]) -> bool {
+        !WebpValidator.is_valid(data)
+    }
+
+    fn confidence(&self, data: &[u8]) -> f64 {
+        if data.len() >= 12 && data[0..4] == WEBP_RIFF && data[8..12] == WEBP_TAG {
+            0.95
+        } else if data.len() >= 4 && data[0..4] == WEBP_RIFF {
+            0.8
+        } else {
+            0.0
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -523,5 +695,99 @@ mod tests {
         // CRC32 of "IEND" should be a known value
         let crc = crc32(b"IEND");
         assert_eq!(crc, 0xAE426082);
+    }
+
+    // ─── WebP ──────────────────────────────────────────────────────────────
+
+    fn make_minimal_webp() -> Vec<u8> {
+        let payload = [0x2F, 0x00, 0x00, 0x00]; // VP8L signature + minimal header bits
+        let mut webp = Vec::new();
+        webp.extend_from_slice(&WEBP_RIFF);
+        webp.extend_from_slice(&((4 + 8 + payload.len()) as u32).to_le_bytes()); // file size - 8
+        webp.extend_from_slice(&WEBP_TAG);
+        // VP8L chunk
+        webp.extend_from_slice(b"VP8L");
+        webp.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        webp.extend_from_slice(&payload);
+        webp
+    }
+
+    #[test]
+    fn test_webp_valid_passes_through() {
+        let webp = make_minimal_webp();
+        let mut r = WebpRepairer::new();
+        let repaired = r.repair(&webp).unwrap();
+        assert_eq!(repaired, webp);
+        assert!(!r.needs_repair(&webp));
+        assert!(WebpValidator.is_valid(&webp));
+    }
+
+    #[test]
+    fn test_webp_fix_riff_size() {
+        let mut webp = make_minimal_webp();
+        webp[4] = 0; // Corrupt RIFF size
+        webp[5] = 0;
+        let mut r = WebpRepairer::new();
+        assert!(r.needs_repair(&webp));
+        let repaired = r.repair(&webp).unwrap();
+        assert!(WebpValidator.is_valid(&repaired));
+    }
+
+    #[test]
+    fn test_webp_fix_wrong_riff_tag() {
+        let mut webp = make_minimal_webp();
+        webp[0..4].copy_from_slice(b"RIFX"); // Wrong tag
+        let mut r = WebpRepairer::new();
+        let repaired = r.repair(&webp).unwrap();
+        assert_eq!(&repaired[0..4], b"RIFF");
+        assert!(WebpValidator.is_valid(&repaired));
+    }
+
+    #[test]
+    fn test_webp_fix_lowercase_webp_tag() {
+        let mut webp = make_minimal_webp();
+        webp[8..12].copy_from_slice(b"webp"); // Case variant
+        let mut r = WebpRepairer::new();
+        let repaired = r.repair(&webp).unwrap();
+        assert_eq!(&repaired[8..12], b"WEBP");
+        assert!(WebpValidator.is_valid(&repaired));
+    }
+
+    #[test]
+    fn test_webp_fix_truncated_chunk() {
+        let mut webp = make_minimal_webp();
+        // Truncate inside the VP8L payload
+        webp.truncate(webp.len() - 2);
+        let mut r = WebpRepairer::new();
+        let repaired = r.repair(&webp).unwrap();
+        // Chunk size clamped to available data; container valid again
+        assert!(WebpValidator.is_valid(&repaired));
+        // Payload bytes must be preserved (no data invention, no loss)
+        assert_eq!(&repaired[20..], &webp[20..]);
+    }
+
+    #[test]
+    fn test_webp_preserves_data_when_no_chunks_parse() {
+        // Header intact but payload is opaque garbage: repair must not drop bytes
+        let mut webp = Vec::new();
+        webp.extend_from_slice(&WEBP_RIFF);
+        webp.extend_from_slice(&100u32.to_le_bytes());
+        webp.extend_from_slice(&WEBP_TAG);
+        webp.extend_from_slice(&[0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x01]);
+        let mut r = WebpRepairer::new();
+        let repaired = r.repair(&webp).unwrap();
+        // Only the RIFF size field may change; all payload bytes preserved
+        assert_eq!(&repaired[0..4], b"RIFF");
+        assert_eq!(&repaired[8..12], b"WEBP");
+        assert_eq!(repaired.len(), webp.len());
+        assert_eq!(&repaired[12..], &webp[12..]);
+    }
+
+    #[test]
+    fn test_webp_confidence() {
+        let webp = make_minimal_webp();
+        let r = WebpRepairer::new();
+        assert!(r.confidence(&webp) > 0.9);
+        assert_eq!(r.confidence(&[]), 0.0);
     }
 }

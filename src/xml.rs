@@ -14,24 +14,52 @@ fn find_open_tags(content: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < n {
-        if chars[i] == '<' && i + 1 < n && is_word_char(chars[i + 1]) {
-            // \w+ (tag name)
-            let name_start = i + 1;
-            let mut j = name_start;
-            while j < n && is_word_char(chars[j]) {
-                j += 1;
-            }
-            // [^>]* (attributes)
-            let attrs_start = j;
-            while j < n && chars[j] != '>' {
-                j += 1;
-            }
-            if j < n && chars[j] == '>' {
-                let name: String = chars[name_start..attrs_start].iter().collect();
-                let attrs: String = chars[attrs_start..j].iter().collect();
-                out.push((name, attrs));
-                i = j + 1;
+        if chars[i] == '<' && i + 1 < n {
+            // XML declaration / processing instruction: skip past '?>' so the
+            // tag walker never treats `<?xml ...?>` as an open tag.
+            if chars[i + 1] == '?' {
+                let mut j = i + 2;
+                while j + 1 < n && !(chars[j] == '?' && chars[j + 1] == '>') {
+                    j += 1;
+                }
+                i = if j + 1 < n { j + 2 } else { n };
                 continue;
+            }
+            // Closing tag: emit as "/name" so the unclosed-tag strategy's
+            // stack can pop it. Previously closing tags were skipped
+            // entirely, so every repair re-appended all closers (divergent).
+            if chars[i + 1] == '/' {
+                let name_start = i + 2;
+                let mut j = name_start;
+                while j < n && is_word_char(chars[j]) {
+                    j += 1;
+                }
+                if j < n && chars[j] == '>' && j > name_start {
+                    let name: String = chars[name_start..j].iter().collect();
+                    out.push((format!("/{name}"), String::new()));
+                    i = j + 1;
+                    continue;
+                }
+            }
+            if is_word_char(chars[i + 1]) {
+                // \w+ (tag name)
+                let name_start = i + 1;
+                let mut j = name_start;
+                while j < n && is_word_char(chars[j]) {
+                    j += 1;
+                }
+                // [^>]* (attributes)
+                let attrs_start = j;
+                while j < n && chars[j] != '>' {
+                    j += 1;
+                }
+                if j < n && chars[j] == '>' {
+                    let name: String = chars[name_start..attrs_start].iter().collect();
+                    let attrs: String = chars[attrs_start..j].iter().collect();
+                    out.push((name, attrs));
+                    i = j + 1;
+                    continue;
+                }
             }
         }
         i += 1;

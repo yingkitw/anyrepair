@@ -2,7 +2,7 @@
 
 [![GitHub stars](https://img.shields.io/github/stars/yingkitw/anyrepair?style=social)](https://github.com/yingkitw/anyrepair)
 
-A Rust crate for repairing malformed structured data across **10 text formats** (JSON, YAML, Markdown, XML, TOML, CSV, INI, Diff, Java properties, and `.env`) and **6 binary media formats** (PNG, JPEG, WAV, MP3, MP4, MOV).
+A Rust crate for repairing malformed structured data across **10 text formats** (JSON, YAML, Markdown, XML, TOML, CSV, INI, Diff, Java properties, and `.env`) and **8 binary media formats** (PNG, JPEG, WebP, WAV, MP3, FLAC, MP4, MOV).
 
 ## Quick Start
 
@@ -10,7 +10,7 @@ A Rust crate for repairing malformed structured data across **10 text formats** 
 
 ```toml
 [dependencies]
-anyrepair = "0.2.12"
+anyrepair = "0.2.13"
 ```
 
 ### Basic Usage
@@ -87,13 +87,28 @@ docker run --rm -i anyrepair anyrepair-mcp
 
 ## What's New
 
-### v0.2.10–v0.2.12 — Current
+### v0.2.13
+
+- **WebP repair** — RIFF container fixes: corrupted `RIFF`/`WEBP` tags, RIFF size field, chunk-size clamping (`WebpRepairer`)
+- **FLAC repair** — `fLaC` signature case repair, truncated metadata-block length clamping (`FlacRepairer`)
+- **Binary format detection** — magic-bytes auto-detection now covers 8 media formats
+- **API**: `BINARY_FORMATS` gains `webp` + `flac`; `WebpRepairer`/`FlacRepairer` re-exported
+- **651 tests**, all passing
+
+### Formal validation (2026-12-01)
+
+Machine-checked invariants (`tests/formal_invariants.rs`, `src/proofs.rs`) — see SPEC.md
+"Formal validation" for the full contract:
+- **Found and fixed 8 real bugs**, including two divergent (unbounded-growth) repairs: XML closer-rewriting and CSV header rows that grew on every pass
+- Methods: bounded exhaustive verification, single-fault/single-deletion completeness, proptest laws, Kani bounded model checking (`cargo kani`), Miri UB checks, overflow-checked release run
+
+### v0.2.10–v0.2.12
 
 - **Media file repair** — PNG, JPEG, WAV, MP3, MP4, MOV binary repair via `BinaryRepair` trait
 - **Binary format detection** — magic bytes auto-detection for 6 media formats with confidence scores
 - **CLI `repair-binary` subcommand** — `anyrepair repair-binary <file> [--format png] [--dry-run]`
 - **API**: `repair_binary()`, `repair_binary_with_format()`, `create_binary_repairer()`, `detect_binary_format()`
-- **596 tests**, all passing
+- **602 tests**, all passing
 
 ### v0.2.9
 
@@ -138,14 +153,14 @@ Structured data from LLMs, APIs, or manual editing is often malformed. AnyRepair
 
 **Key features:**
 
-- Auto-detects format for all 10 text formats + 6 binary media formats
+- Auto-detects format for all 10 text formats + 8 binary media formats
 - Deterministic heuristic repairs (no network, no ML)
 - Zero runtime dependencies (pure standard library)
 - MCP server for Claude and other MCP clients
 - Streaming for large files
-- Binary media repair (PNG, JPEG, WAV, MP3, MP4, MOV)
+- Binary media repair (PNG, JPEG, WebP, WAV, MP3, FLAC, MP4, MOV)
 - Python-compatible JSON API
-- 596 tests (`cargo test`)
+- 651 tests (`cargo test`), including a formal-invariants suite (`cargo kani` proofs for detection soundness, panic freedom, and repair idempotency)
 
 ## Dependencies
 
@@ -214,7 +229,7 @@ let input = BufReader::new(File::open("large_file.json")?);
 let mut output = File::create("repaired.json")?;
 
 let processor = StreamingRepair::with_buffer_size(65536);
-processor.process(input, &mut output, Some("json"))?;
+processor.process(input, &mut output, "json")?;
 ```
 
 ### Binary Media Repair
@@ -275,8 +290,10 @@ See [MCP_SERVER.md](docs/MCP_SERVER.md) for setup details.
 | **Env** | `KEY=value`, comments, quoting | Yes |
 | **PNG** | Chunk CRC, missing IEND, corrupted signature | Yes |
 | **JPEG** | Missing SOI/EOI, trailing garbage, entropy data | Yes |
+| **WebP** | RIFF/WEBP tags, RIFF size, chunk sizes | Yes |
 | **WAV** | RIFF/WAVE tags, chunk sizes, truncated data | Yes |
 | **MP3** | ID3v2 headers, frame sync, trailing nulls | Yes |
+| **FLAC** | `fLaC` signature, metadata block lengths | Yes |
 | **MP4** | Box sizes, missing ftyp, truncated mdat | Yes |
 | **MOV** | Box sizes, missing ftyp, QuickTime brand | Yes |
 
@@ -295,25 +312,27 @@ cargo build --profile dist   # distribution profile in Cargo.toml
 ## Testing
 
 ```bash
-cargo test
+cargo test          # all suites, including the formal-invariants checks
+cargo kani          # bounded model-checking proofs (src/proofs.rs; `cargo install kani-verifier` once)
 ```
 
 | Suite | Tests |
 |-------|------:|
-| Library / modules | 217 |
-| Completions / CLI extras | 20 |
+| Library / modules | 257 |
+| Binary (CLI handlers) | 20 |
 | CLI | 15 |
 | Integration | 21 |
-| Binary integration | 23 |
-| Binary comprehensive | 65 |
+| Binary integration | 33 |
+| Binary comprehensive | 74 |
 | Diff | 35 |
 | Fuzz (proptest) | 34 |
+| Formal invariants | 14 |
 | Streaming | 26 |
 | Properties/env | 25 |
 | Golden master | 26 |
 | Corpus | 17 |
 | Damage + complex damage + complex streaming | 54 |
-| **Total** | **596** |
+| **Total** | **651** |
 
 See [TEST_SUMMARY.md](docs/TEST_SUMMARY.md) for more detail.
 
@@ -321,9 +340,9 @@ See [TEST_SUMMARY.md](docs/TEST_SUMMARY.md) for more detail.
 
 | Feature | AnyRepair | json-repair-rs | json5 | Python jsonrepair |
 |---------|-----------|----------------|-------|-------------------|
-| **Multi-format** | 16 formats (10 text + 6 media) | JSON only | JSON only | JSON only |
-| **Auto-detection** | 16 formats | No | No | No |
-| **Media repair** | PNG, JPEG, WAV, MP3, MP4, MOV | No | No | No |
+| **Multi-format** | 18 formats (10 text + 8 media) | JSON only | JSON only | JSON only |
+| **Auto-detection** | 18 formats | No | No | No |
+| **Media repair** | PNG, JPEG, WebP, WAV, MP3, FLAC, MP4, MOV | No | No | No |
 | **Lean deps** | 0 runtime crates | Varies | Varies | N/A |
 | **MCP** | Yes (12 tools) | No | No | No |
 | **Streaming** | Yes | No | No | No |
@@ -359,7 +378,7 @@ See [examples/](examples/) and [examples/README.md](examples/README.md).
 
 ## Roadmap
 
-See [TODO.md](TODO.md) for planned work (WebP, FLAC, WebM, Protobuf, CLI polish, web/API, format-preserving repairs, and more).
+See [TODO.md](TODO.md) for planned work (WebM/MKV, Protobuf, CLI polish, web/API, format-preserving repairs, and more).
 
 ## License
 

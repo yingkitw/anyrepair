@@ -1,6 +1,6 @@
 //! Integration tests for binary (media) file repair.
 //!
-//! Tests the full pipeline: detection → repair → validation for all 6 media formats.
+//! Tests the full pipeline: detection → repair → validation for all 8 media formats.
 
 use anyrepair::{
     binary_detection::detect_binary_format, create_binary_repairer, create_binary_validator,
@@ -116,6 +116,29 @@ fn make_mp4() -> Vec<u8> {
     m
 }
 
+fn make_webp() -> Vec<u8> {
+    let payload = [0x2F, 0x00, 0x00, 0x00]; // VP8L signature + minimal header
+    let mut w = Vec::new();
+    w.extend_from_slice(b"RIFF");
+    w.extend_from_slice(&((4 + 8 + payload.len()) as u32).to_le_bytes());
+    w.extend_from_slice(b"WEBP");
+    w.extend_from_slice(b"VP8L");
+    w.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    w.extend_from_slice(&payload);
+    w
+}
+
+fn make_flac() -> Vec<u8> {
+    let mut f = Vec::new();
+    f.extend_from_slice(b"fLaC");
+    f.push(0x80); // last-block flag + STREAMINFO type 0
+    f.extend_from_slice(&[0x00, 0x00, 0x22]); // 34 as 24-bit BE length
+    f.extend_from_slice(&[0u8; 34]); // STREAMINFO body
+    f.extend_from_slice(&[0xFF, 0xF8]); // frame sync
+    f.extend_from_slice(&[0xAA; 40]); // non-zero frame payload
+    f
+}
+
 // ─── Detection tests ───────────────────────────────────────────────────────
 
 #[test]
@@ -139,6 +162,14 @@ fn test_detect_all_formats() {
     assert_eq!(
         detect_binary_format(&make_mp4()).map(|r| r.format),
         Some("mp4")
+    );
+    assert_eq!(
+        detect_binary_format(&make_webp()).map(|r| r.format),
+        Some("webp")
+    );
+    assert_eq!(
+        detect_binary_format(&make_flac()).map(|r| r.format),
+        Some("flac")
     );
 }
 
@@ -189,6 +220,24 @@ fn test_mp4_repair_valid_output() {
     assert!(v.is_valid(&repaired));
 }
 
+#[test]
+fn test_webp_repair_valid_output() {
+    let webp = make_webp();
+    let mut r = create_binary_repairer("webp").unwrap();
+    let repaired = r.repair(&webp).unwrap();
+    let v = create_binary_validator("webp").unwrap();
+    assert!(v.is_valid(&repaired));
+}
+
+#[test]
+fn test_flac_repair_valid_output() {
+    let flac = make_flac();
+    let mut r = create_binary_repairer("flac").unwrap();
+    let repaired = r.repair(&flac).unwrap();
+    let v = create_binary_validator("flac").unwrap();
+    assert!(v.is_valid(&repaired));
+}
+
 // ─── Auto-detect repair ────────────────────────────────────────────────────
 
 #[test]
@@ -226,6 +275,20 @@ fn test_auto_detect_repair_mp4() {
     let mp4 = make_mp4();
     let repaired = repair_binary(&mp4).unwrap();
     assert!(&repaired[4..8] == b"ftyp");
+}
+
+#[test]
+fn test_auto_detect_repair_webp() {
+    let webp = make_webp();
+    let repaired = repair_binary(&webp).unwrap();
+    assert!(&repaired[8..12] == b"WEBP");
+}
+
+#[test]
+fn test_auto_detect_repair_flac() {
+    let flac = make_flac();
+    let repaired = repair_binary(&flac).unwrap();
+    assert!(&repaired[..4] == b"fLaC");
 }
 
 // ─── Repair corrupted files ────────────────────────────────────────────────
@@ -266,6 +329,43 @@ fn test_repair_truncated_mp4() {
     assert!(!repaired.is_empty());
 }
 
+#[test]
+fn test_repair_corrupted_webp_bad_size() {
+    let mut webp = make_webp();
+    webp[4] = 0;
+    webp[5] = 0;
+    let repaired = repair_binary_with_format(&webp, "webp").unwrap();
+    let v = create_binary_validator("webp").unwrap();
+    assert!(v.is_valid(&repaired));
+}
+
+#[test]
+fn test_repair_corrupted_webp_wrong_tag() {
+    let mut webp = make_webp();
+    webp[0..4].copy_from_slice(b"RIFX");
+    let repaired = repair_binary_with_format(&webp, "webp").unwrap();
+    assert_eq!(&repaired[0..4], b"RIFF");
+}
+
+#[test]
+fn test_repair_corrupted_flac_case_signature() {
+    let mut flac = make_flac();
+    flac[0..4].copy_from_slice(b"FLAC");
+    let repaired = repair_binary_with_format(&flac, "flac").unwrap();
+    let v = create_binary_validator("flac").unwrap();
+    assert!(v.is_valid(&repaired));
+}
+
+#[test]
+fn test_repair_truncated_flac() {
+    let mut flac = make_flac();
+    flac.truncate(flac.len() - 30); // cut into STREAMINFO body
+    let repaired = repair_binary_with_format(&flac, "flac").unwrap();
+    // Signature preserved, block length clamped, no panic
+    assert_eq!(&repaired[..4], b"fLaC");
+    assert!(!repaired.is_empty());
+}
+
 // ─── Idempotency ───────────────────────────────────────────────────────────
 
 #[test]
@@ -289,6 +389,22 @@ fn test_idempotent_wav() {
     let wav = make_wav();
     let r1 = repair_binary_with_format(&wav, "wav").unwrap();
     let r2 = repair_binary_with_format(&r1, "wav").unwrap();
+    assert_eq!(r1, r2);
+}
+
+#[test]
+fn test_idempotent_webp() {
+    let webp = make_webp();
+    let r1 = repair_binary_with_format(&webp, "webp").unwrap();
+    let r2 = repair_binary_with_format(&r1, "webp").unwrap();
+    assert_eq!(r1, r2);
+}
+
+#[test]
+fn test_idempotent_flac() {
+    let flac = make_flac();
+    let r1 = repair_binary_with_format(&flac, "flac").unwrap();
+    let r2 = repair_binary_with_format(&r1, "flac").unwrap();
     assert_eq!(r1, r2);
 }
 
@@ -329,8 +445,10 @@ fn test_never_panics_all_formats() {
     let inputs = vec![
         ("png", make_png()),
         ("jpeg", make_jpeg()),
+        ("webp", make_webp()),
         ("wav", make_wav()),
         ("mp3", make_mp3()),
+        ("flac", make_flac()),
         ("mp4", make_mp4()),
     ];
 

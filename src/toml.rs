@@ -549,16 +549,23 @@ struct AddTableHeadersStrategy;
 impl RepairStrategy for AddTableHeadersStrategy {
     fn apply(&self, content: &str) -> Result<String> {
         let lines: Vec<&str> = content.lines().collect();
+
+        // Idempotency: if a table header already exists anywhere, the content
+        // is not header-less — adding another [root] would never converge.
+        if lines.iter().any(|l| l.trim().starts_with('[')) {
+            return Ok(content.to_string());
+        }
+
         let mut result = Vec::new();
-        let mut has_table_header = false;
+        let mut inserted = false;
 
         for line in lines {
             let trimmed = line.trim();
 
-            // Check if this is a key-value pair without a table header
-            if trimmed.contains('=') && !trimmed.starts_with('[') && !has_table_header {
+            // Insert the root table header before the first key-value pair
+            if !inserted && trimmed.contains('=') && !trimmed.starts_with('[') {
                 result.push("[root]".to_string());
-                has_table_header = true;
+                inserted = true;
             }
 
             result.push(line.to_string());

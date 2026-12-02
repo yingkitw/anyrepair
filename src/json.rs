@@ -70,22 +70,33 @@ const UNDEFINED_WORDS: &[&str] = &["undefined", "Undefined", "UNDEFINED"];
 /// `,(\s*[}\]])` → `$1`: drop a comma that precedes optional whitespace and a
 /// closing `}` or `]`.
 fn fix_trailing_commas(content: &str) -> String {
-    let bytes = content.as_bytes();
-    let n = bytes.len();
-    let mut out = String::with_capacity(content.len());
-    let mut i = 0;
-    while i < n {
-        if bytes[i] == b',' {
-            let j = crate::pattern::skip_whitespace_bytes(content, bytes, i + 1);
-            if j < n && (bytes[j] == b'}' || bytes[j] == b']') {
-                // Drop the comma; the whitespace and bracket are emitted below.
-                i += 1;
-                continue;
+    // Convergent: stripping one comma can expose another (",,}" → ",}"),
+    // so iterate until stable. Each iteration strictly shortens the input,
+    // so this terminates after at most content.len() iterations.
+    let mut current = content.to_string();
+    loop {
+        let bytes = current.as_bytes();
+        let n = bytes.len();
+        let mut out = String::with_capacity(current.len());
+        let mut i = 0;
+        let mut changed = false;
+        while i < n {
+            if bytes[i] == b',' {
+                let j = crate::pattern::skip_whitespace_bytes(&current, bytes, i + 1);
+                if j < n && (bytes[j] == b'}' || bytes[j] == b']') {
+                    // Drop the comma; the whitespace and bracket are emitted below.
+                    i += 1;
+                    changed = true;
+                    continue;
+                }
             }
+            i = crate::pattern::push_char(&current, bytes, &mut out, i);
         }
-        i = crate::pattern::push_char(content, bytes, &mut out, i);
+        if !changed {
+            return current;
+        }
+        current = out;
     }
-    out
 }
 
 /// `(^|\s|,|\{)\s*(\w+)\s*:` → `$1"$2":`: quote an unquoted JSON key.
@@ -214,9 +225,14 @@ fn fix_trailing_dots(content: &str) -> String {
             }
             if i < n && bytes[i] == b'.' {
                 let j = skip_whitespace_bytes(content, bytes, i + 1);
-                if j < n && (bytes[j] == b',' || bytes[j] == b'}' || bytes[j] == b']') {
+                // Strip a trailing dot before a delimiter or at end-of-input
+                // ("1." → "1"); previously the EOS case was missed, so the fix
+                // only landed on the repair pass after braces were added.
+                if j >= n || bytes[j] == b',' || bytes[j] == b'}' || bytes[j] == b']' {
                     out.push_str(&content[d_start..i]);
-                    out.push(bytes[j] as char);
+                    if j < n {
+                        out.push(bytes[j] as char);
+                    }
                     i = j + 1;
                     continue;
                 }
@@ -403,6 +419,13 @@ impl RepairStrategy for StripTrailingContentStrategy {
                     brace_count -= 1;
                     if brace_count == 0 && bracket_count == 0 {
                         found_json_end = closing_bracket_ends_json(&chars, i + 1);
+                        if found_json_end {
+                            // Everything after the end of the JSON document is
+                            // trailing content — including structural chars.
+                            // Continuing here previously produced unbalanced
+                            // output for degenerate inputs (non-idempotent).
+                            break;
+                        }
                     }
                 }
                 '[' if !in_string => {
@@ -414,6 +437,9 @@ impl RepairStrategy for StripTrailingContentStrategy {
                     bracket_count -= 1;
                     if brace_count == 0 && bracket_count == 0 {
                         found_json_end = closing_bracket_ends_json(&chars, i + 1);
+                        if found_json_end {
+                            break;
+                        }
                     }
                 }
                 _ => {
@@ -604,7 +630,7 @@ impl RepairStrategy for ExtractJsonFromProseStrategy {
             let has_prose = !prefix.contains('"')
                 && prefix
                     .split(|c: char| !c.is_alphabetic())
-                    .any(|word| word.len() >= 3);
+                    .any(|word| word.chars().count() >= 3);
 
             if !has_prose {
                 return Ok(content.to_string());
@@ -684,7 +710,15 @@ impl RepairStrategy for AddMissingBracesStrategy {
             result.push_str(&"]".repeat(open_brackets - close_brackets));
         }
 
-        if !result.starts_with('{') && !result.starts_with('[') {
+        // Wrap bare content in an object — but only when the content carries
+        // no structural brackets at all. Wrapping brace-bearing garbage (e.g.
+        // "}") produced unbalanced output that later passes kept rewriting
+        // (non-idempotent); unfixable input is best left unchanged.
+        let has_structural = trimmed.contains('{')
+            || trimmed.contains('}')
+            || trimmed.contains('[')
+            || trimmed.contains(']');
+        if !result.starts_with('{') && !result.starts_with('[') && !has_structural {
             result = format!("{{{}}}", result);
         }
 
@@ -692,7 +726,11 @@ impl RepairStrategy for AddMissingBracesStrategy {
     }
 
     fn priority(&self) -> u8 {
-        60
+        // Above the content-level fixes (quotes 80, numbers 75, booleans 68):
+        // structural completion must happen first, otherwise those fixes only
+        // see brace-less text on the first pass and land one pass late
+        // (non-idempotent).
+        82
     }
 }
 

@@ -1,6 +1,6 @@
 [package]
 name = "anyrepair"
-version = "0.2.12"
+version = "0.2.13"
 edition = "2024"
 authors = ["Ying Kit WONG"]
 description = "A comprehensive Rust crate for repairing malformed structured data (JSON, YAML, XML, TOML, CSV, INI, Markdown, Diff, Properties, Env) and binary media files (PNG, JPEG, WAV, MP3, MP4, MOV) with format auto-detection"
@@ -49,3 +49,8 @@ lto = "fat"
 codegen-units = 1
 strip = true
 panic = "abort"
+
+# Register the `kani` cfg used by the bounded model-checking proofs
+# (`cargo kani`, see src/proofs.rs) so `unexpected_cfgs` stays clean.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }

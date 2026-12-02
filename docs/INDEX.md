@@ -25,7 +25,7 @@
 - **[STREAMING_FEATURE.md](STREAMING_FEATURE.md)** - Streaming repair for large files
 
 ### Testing
-- **[TEST_SUMMARY.md](TEST_SUMMARY.md)** - Test coverage and organization (596 tests)
+- **[TEST_SUMMARY.md](TEST_SUMMARY.md)** - Test coverage and organization (651 tests)
 - **[MUTATION_TESTING.md](MUTATION_TESTING.md)** - `cargo-mutants` scope and commands
 
 ### Troubleshooting
@@ -61,8 +61,8 @@
 
 ## Project Statistics
 
-- **Formats Supported**: 16 (10 text + 6 binary media: JSON, YAML, Markdown, XML, TOML, CSV, INI, Diff, Properties, Env, PNG, JPEG, WAV, MP3, MP4, MOV)
-- **Test Coverage**: 596 tests (100% pass rate)
+- **Formats Supported**: 18 (10 text + 8 binary media: JSON, YAML, Markdown, XML, TOML, CSV, INI, Diff, Properties, Env, PNG, JPEG, WebP, WAV, MP3, FLAC, MP4, MOV)
+- **Test Coverage**: 651 tests (100% pass rate), including formal-invariant checks
 - **Binary Size**: ~490 KB (release, opt-level "z", LTO, strip)
 - **MCP Tools**: 12 available
 - **Runtime Dependencies**: 0 (pure standard library)
@@ -90,7 +90,7 @@ anyrepair/
 ├── examples/             # Usage examples
 │   ├── README.md
 │   └── data/            # Test data files
-├── tests/                # Test suites (596 tests)
+├── tests/                # Test suites (651 tests)
 ├── docs/                 # Documentation (this folder)
 │   ├── index.html       # HTML docs hub (crate positioning)
 │   ├── INDEX.md         # This file
@@ -101,10 +101,10 @@ anyrepair/
 
 ## Last Updated
 
-November 13, 2026
+December 1, 2026
 
 ## Status
 
 ✅ **PRODUCTION READY**
 
-All features implemented, tested, and documented. Version 0.2.12 with 10 text formats, 6 binary media formats, MCP server, streaming, and 596 tests.
+All features implemented, tested, and documented. Version 0.2.13 with 10 text formats, 8 binary media formats, MCP server, streaming, and 651 tests.

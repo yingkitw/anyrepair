@@ -226,7 +226,7 @@ When an error occurs, the server responds with an error message:
 ## Performance
 
 - **Memory efficient**: Streaming support for large files
-- **Fast**: Optimized repair strategies with caching
+- **Fast**: Deterministic heuristic repair strategies
 - **Reliable**: Comprehensive error handling
 
 ## Configuration

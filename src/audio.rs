@@ -1,7 +1,8 @@
-//! Audio file repair — WAV and MP3.
+//! Audio file repair — WAV, MP3, and FLAC.
 //!
 //! - **WAV**: Fix RIFF header, chunk sizes, truncated data chunks.
 //! - **MP3**: Fix ID3v2 header size, frame synchronization, remove invalid frames.
+//! - **FLAC**: Fix `fLaC` signature, clamp truncated metadata block sizes.
 
 use crate::binary_traits::{BinaryRepair, BinaryValidator};
 use crate::error::{RepairError, Result};
@@ -100,8 +101,9 @@ impl WavRepairer {
             }
         }
 
-        // If missing fmt chunk, add a minimal one
-        if !has_fmt && result.len() > 12 {
+        // If missing fmt chunk, add a minimal one (spec-mandatory; also for
+        // chunk-less bodies so repaired output validates)
+        if !has_fmt {
             let fmt_data = [
                 1, 0, // PCM format
                 1, 0, // Mono
@@ -141,7 +143,44 @@ impl BinaryValidator for WavValidator {
         }
         // Check that RIFF size matches
         let riff_size = u32::from_le_bytes([data[4], data[5], data[6], data[7]]) as usize;
-        riff_size == data.len() - 8
+        if riff_size != data.len() - 8 {
+            return false;
+        }
+        // Chunks must exactly account for the remaining bytes, and the
+        // spec-mandatory `fmt ` chunk must be present. Without the walk,
+        // inputs the repairer would rewrite (e.g. a corrupted chunk id or
+        // size) would pass validation — repair must never modify input its
+        // own validator accepts.
+        let mut pos = 12usize;
+        let mut has_fmt = false;
+        loop {
+            if pos == data.len() {
+                return has_fmt;
+            }
+            if pos + 8 > data.len() {
+                return false;
+            }
+            let chunk_size = u32::from_le_bytes([
+                data[pos + 4],
+                data[pos + 5],
+                data[pos + 6],
+                data[pos + 7],
+            ]) as usize;
+            if pos + 8 + chunk_size > data.len() {
+                return false;
+            }
+            if data[pos..pos + 4] == WAV_FMT {
+                has_fmt = true;
+            }
+            pos += 8 + chunk_size;
+            // Odd-sized chunks carry one padding byte (not counted in the size)
+            if !chunk_size.is_multiple_of(2) && pos < data.len() {
+                pos += 1;
+            }
+            if pos > data.len() {
+                return false;
+            }
+        }
     }
 }
 
@@ -288,9 +327,23 @@ impl BinaryValidator for Mp3Validator {
         if data.len() < 4 {
             return false;
         }
-        // Has ID3v2 header or at least one valid frame sync
+        // Has ID3v2 header: the declared tag size must fit within the data,
+        // and at least one frame sync must exist (the frame-sync repair pass
+        // strips sync-less bodies, so validation must agree).
         if data[0..3] == ID3V2_SIG {
-            return true;
+            if data.len() >= 10 {
+                let declared = ((data[6] as u32 & 0x7F) << 21)
+                    | ((data[7] as u32 & 0x7F) << 14)
+                    | ((data[8] as u32 & 0x7F) << 7)
+                    | (data[9] as u32 & 0x7F);
+                if 10 + declared as usize > data.len() {
+                    return false;
+                }
+                return data
+                    .windows(2)
+                    .any(|w| w[0] == 0xFF && (w[1] & 0xE0) == 0xE0);
+            }
+            return false;
         }
         // Check for frame sync
         data[0] == 0xFF && (data[1] & 0xE0) == 0xE0
@@ -320,6 +373,147 @@ impl BinaryRepair for Mp3Repairer {
             0.9
         } else if data.len() >= 2 && data[0] == 0xFF && (data[1] & 0xE0) == 0xE0 {
             0.85
+        } else {
+            0.0
+        }
+    }
+}
+
+// ─── FLAC ──────────────────────────────────────────────────────────────────
+
+const FLAC_SIG: [u8; 4] = *b"fLaC";
+/// STREAMINFO metadata blocks are always exactly 34 bytes (FLAC spec).
+const FLAC_STREAMINFO_LEN: u32 = 34;
+
+/// FLAC repairer (`fLaC` signature + metadata blocks + audio frames).
+///
+/// Fixes case-variant signatures and clamps metadata block lengths that
+/// exceed the available data (truncated files). Valid files and compressed
+/// audio frames are never modified.
+pub struct FlacRepairer;
+
+impl Default for FlacRepairer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl FlacRepairer {
+    pub fn new() -> Self {
+        Self
+    }
+
+    fn fix_signature(data: &[u8]) -> Vec<u8> {
+        if data.len() < 4 {
+            return data.to_vec();
+        }
+        let mut result = data.to_vec();
+        // Only correct case variants ("FLAC", "flac", ...) — never overwrite
+        // unrelated bytes that merely look close.
+        if result[0..4] != FLAC_SIG && result[0..4].eq_ignore_ascii_case(&FLAC_SIG) {
+            result[0..4].copy_from_slice(&FLAC_SIG);
+        }
+        result
+    }
+
+    fn fix_metadata_blocks(data: &[u8]) -> Vec<u8> {
+        // Only touch files that carry the FLAC signature
+        if data.len() < 8 || data[0..4] != FLAC_SIG {
+            return data.to_vec();
+        }
+        let mut result = data.to_vec();
+        let mut pos = 4usize;
+
+        while pos + 4 <= result.len() {
+            let block_len = u32::from_be_bytes([
+                0,
+                result[pos + 1],
+                result[pos + 2],
+                result[pos + 3],
+            ]) as usize;
+            let block_end = pos + 4 + block_len;
+
+            if block_end > result.len() {
+                // Truncated final block — patch the declared length to match
+                // the bytes actually available and mark it as the last block.
+                let available = (result.len() - (pos + 4)).min(0xFF_FFFF) as u32;
+                result[pos + 1..pos + 4].copy_from_slice(&available.to_be_bytes()[1..]);
+                result[pos] |= 0x80; // set is-last flag
+                break;
+            }
+
+            if result[pos] & 0x80 != 0 {
+                break;
+            }
+            pos = block_end;
+        }
+
+        result
+    }
+}
+
+pub struct FlacValidator;
+
+impl BinaryValidator for FlacValidator {
+    fn is_valid(&self, data: &[u8]) -> bool {
+        if data.len() < 8 {
+            return false;
+        }
+        if data[0..4] != FLAC_SIG {
+            return false;
+        }
+        // STREAMINFO (type 0) must be the first block and is always 34 bytes
+        if (data[4] & 0x7F) != 0
+            || u32::from_be_bytes([0, data[5], data[6], data[7]]) != FLAC_STREAMINFO_LEN
+        {
+            return false;
+        }
+        // Every metadata block must fit within the available data
+        let mut pos = 4usize;
+        loop {
+            if pos + 4 > data.len() {
+                return false;
+            }
+            let block_len =
+                u32::from_be_bytes([0, data[pos + 1], data[pos + 2], data[pos + 3]]) as usize;
+            let block_end = pos + 4 + block_len;
+            if block_end > data.len() {
+                return false;
+            }
+            if data[pos] & 0x80 != 0 {
+                return true;
+            }
+            pos = block_end;
+        }
+    }
+}
+
+impl BinaryRepair for FlacRepairer {
+    fn repair(&mut self, data: &[u8]) -> Result<Vec<u8>> {
+        if data.is_empty() {
+            return Err(RepairError::BinaryRepair("Empty input".to_string()));
+        }
+        let fixed_sig = Self::fix_signature(data);
+        // Not a FLAC file — leave untouched (foreign data is never modified)
+        if fixed_sig.len() < 4 || fixed_sig[0..4] != FLAC_SIG {
+            return Ok(fixed_sig);
+        }
+        // Valid files pass through unchanged — never alter valid content
+        if FlacValidator.is_valid(&fixed_sig) {
+            return Ok(fixed_sig);
+        }
+        Ok(Self::fix_metadata_blocks(&fixed_sig))
+    }
+
+    fn needs_repair(&self, data: &[u8]) -> bool {
+        !FlacValidator.is_valid(data)
+    }
+
+    fn confidence(&self, data: &[u8]) -> f64 {
+        if FlacValidator.is_valid(data) {
+            0.95
+        } else if data.len() >= 4 && data[0..4].eq_ignore_ascii_case(&FLAC_SIG) {
+            0.8
         } else {
             0.0
         }
@@ -469,5 +663,76 @@ mod tests {
         let repaired = r.repair(&mp3).unwrap();
         // Should start with frame sync (garbage stripped)
         assert_eq!(repaired[0], 0xFF);
+    }
+
+    // ─── FLAC ──────────────────────────────────────────────────────────────
+
+    fn make_minimal_flac() -> Vec<u8> {
+        let mut flac = Vec::new();
+        flac.extend_from_slice(&FLAC_SIG);
+        // STREAMINFO block: last-block flag set, type 0, 34 bytes (24-bit BE length)
+        flac.push(0x80); // is_last + type 0
+        flac.extend_from_slice(&[0x00, 0x00, 0x22]); // 34 as 24-bit BE
+        flac.extend_from_slice(&[0u8; 34]); // STREAMINFO body
+        // One audio frame (sync + payload)
+        flac.extend_from_slice(&[0xFF, 0xF8]);
+        flac.extend_from_slice(&[0xAA; 40]); // non-zero frame payload
+        flac
+    }
+
+    #[test]
+    fn test_flac_valid_passes_through() {
+        let flac = make_minimal_flac();
+        let mut r = FlacRepairer::new();
+        let repaired = r.repair(&flac).unwrap();
+        assert_eq!(repaired, flac);
+        assert!(!r.needs_repair(&flac));
+        assert!(FlacValidator.is_valid(&flac));
+    }
+
+    #[test]
+    fn test_flac_fix_signature_case() {
+        let mut flac = make_minimal_flac();
+        flac[0..4].copy_from_slice(b"FLAC"); // Case variant
+        let mut r = FlacRepairer::new();
+        assert!(r.needs_repair(&flac));
+        let repaired = r.repair(&flac).unwrap();
+        assert_eq!(&repaired[0..4], b"fLaC");
+        assert!(FlacValidator.is_valid(&repaired));
+    }
+
+    #[test]
+    fn test_flac_fix_truncated_metadata_block() {
+        let flac = make_minimal_flac();
+        // Insert a non-last metadata block claiming 100 bytes but truncated
+        let mut corrupted = Vec::new();
+        corrupted.extend_from_slice(&flac[..4]);
+        corrupted.push(0x01); // type 1 (PADDING variant), not last
+        corrupted.extend_from_slice(&100u32.to_be_bytes()[1..]); // claims 100 bytes
+        corrupted.extend_from_slice(&[0xAA; 20]); // only 20 available
+        corrupted.extend_from_slice(&flac[4..]);
+        let mut r = FlacRepairer::new();
+        let repaired = r.repair(&corrupted).unwrap();
+        // Length patched to available bytes; data preserved
+        assert!(repaired.len() >= 8);
+        assert!(repaired.windows(4).any(|w| w == b"fLaC"));
+    }
+
+    #[test]
+    fn test_flac_never_touches_unrelated_signature() {
+        // MP3 input must come out byte-identical through the FLAC repairer
+        let mp3 = make_minimal_mp3();
+        let mut r = FlacRepairer::new();
+        let repaired = r.repair(&mp3).unwrap();
+        assert_eq!(repaired, mp3);
+        assert_eq!(&repaired[0..3], &ID3V2_SIG);
+    }
+
+    #[test]
+    fn test_flac_confidence() {
+        let flac = make_minimal_flac();
+        let r = FlacRepairer::new();
+        assert!(r.confidence(&flac) > 0.9);
+        assert_eq!(r.confidence(&[]), 0.0);
     }
 }

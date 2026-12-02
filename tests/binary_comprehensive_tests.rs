@@ -145,6 +145,29 @@ fn make_mp4() -> Vec<u8> {
     m
 }
 
+fn make_webp() -> Vec<u8> {
+    let payload = [0x2F, 0x00, 0x00, 0x00]; // VP8L signature + minimal header
+    let mut w = Vec::new();
+    w.extend_from_slice(b"RIFF");
+    w.extend_from_slice(&((4 + 8 + payload.len()) as u32).to_le_bytes());
+    w.extend_from_slice(b"WEBP");
+    w.extend_from_slice(b"VP8L");
+    w.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    w.extend_from_slice(&payload);
+    w
+}
+
+fn make_flac() -> Vec<u8> {
+    let mut f = Vec::new();
+    f.extend_from_slice(b"fLaC");
+    f.push(0x80); // last-block flag + STREAMINFO type 0
+    f.extend_from_slice(&[0x00, 0x00, 0x22]); // 34 as 24-bit BE length
+    f.extend_from_slice(&[0u8; 34]); // STREAMINFO body
+    f.extend_from_slice(&[0xFF, 0xF8]); // frame sync
+    f.extend_from_slice(&[0xAA; 40]);
+    f
+}
+
 // ─── PNG corruption tests ──────────────────────────────────────────────────
 
 #[test]
@@ -506,6 +529,93 @@ fn mov_valid_passes_through() {
     assert_eq!(repaired, mov);
 }
 
+// ─── WebP corruption tests ─────────────────────────────────────────────────
+
+#[test]
+fn webp_wrong_riff_tag() {
+    let mut webp = make_webp();
+    webp[0..4].copy_from_slice(b"RIFX");
+    let repaired = repair_binary_with_format(&webp, "webp").unwrap();
+    assert_eq!(&repaired[..4], b"RIFF");
+}
+
+#[test]
+fn webp_lowercase_webp_tag() {
+    let mut webp = make_webp();
+    webp[8..12].copy_from_slice(b"webp");
+    let repaired = repair_binary_with_format(&webp, "webp").unwrap();
+    assert_eq!(&repaired[8..12], b"WEBP");
+}
+
+#[test]
+fn webp_bad_riff_size() {
+    let mut webp = make_webp();
+    webp[4..8].copy_from_slice(&9999u32.to_le_bytes());
+    let repaired = repair_binary_with_format(&webp, "webp").unwrap();
+    let v = create_binary_validator("webp").unwrap();
+    assert!(v.is_valid(&repaired));
+}
+
+#[test]
+fn webp_oversized_chunk() {
+    let mut webp = make_webp();
+    // Claim VP8L payload is 500 bytes but only provide 4
+    webp[16..20].copy_from_slice(&500u32.to_le_bytes());
+    let repaired = repair_binary_with_format(&webp, "webp").unwrap();
+    let v = create_binary_validator("webp").unwrap();
+    assert!(v.is_valid(&repaired));
+    // Chunk size clamped to available data
+    assert_eq!(repaired.len(), webp.len());
+}
+
+#[test]
+fn webp_valid_passes_through() {
+    let webp = make_webp();
+    let repaired = repair_binary_with_format(&webp, "webp").unwrap();
+    assert_eq!(repaired, webp);
+}
+
+// ─── FLAC corruption tests ─────────────────────────────────────────────────
+
+#[test]
+fn flac_uppercase_signature() {
+    let mut flac = make_flac();
+    flac[0..4].copy_from_slice(b"FLAC");
+    let repaired = repair_binary_with_format(&flac, "flac").unwrap();
+    assert_eq!(&repaired[..4], b"fLaC");
+    let v = create_binary_validator("flac").unwrap();
+    assert!(v.is_valid(&repaired));
+}
+
+#[test]
+fn flac_truncated_metadata_block() {
+    // Non-last PADDING block claiming 100 bytes, truncated after 20
+    let mut corrupted = Vec::new();
+    corrupted.extend_from_slice(b"fLaC");
+    corrupted.push(0x01); // type 1 (PADDING), not last
+    corrupted.extend_from_slice(&[0x00, 0x00, 0x64]); // claims 100 bytes
+    corrupted.extend_from_slice(&[0xAA; 20]); // only 20 available
+    let repaired = repair_binary_with_format(&corrupted, "flac").unwrap();
+    // Block length patched to available bytes and marked as last block
+    assert_eq!(&repaired[..4], b"fLaC");
+    assert_eq!(repaired[5..8], [0x00, 0x00, 0x14]); // 20 as 24-bit BE
+    assert_eq!(repaired[4], 0x81); // type 1 + is-last flag
+}
+
+#[test]
+fn flac_valid_passes_through() {
+    let flac = make_flac();
+    let repaired = repair_binary_with_format(&flac, "flac").unwrap();
+    assert_eq!(repaired, flac);
+}
+
+#[test]
+fn flac_never_touches_non_flac_data() {
+    let mp3 = make_mp3();
+    let repaired = repair_binary_with_format(&mp3, "flac").unwrap();
+    assert_eq!(repaired, mp3);
+}
+
 // ─── Auto-detection tests ──────────────────────────────────────────────────
 
 #[test]
@@ -731,7 +841,7 @@ fn unknown_binary_format_errors() {
 
 #[test]
 fn empty_input_all_formats_error() {
-    for fmt in &["png", "jpeg", "wav", "mp3", "mp4", "mov"] {
+    for fmt in &["png", "jpeg", "webp", "wav", "mp3", "flac", "mp4", "mov"] {
         let result = repair_binary_with_format(&[], fmt);
         assert!(result.is_err(), "Empty input should error for {}", fmt);
     }
@@ -817,7 +927,7 @@ fn confidence_high_for_valid_formats() {
 
 #[test]
 fn validators_reject_empty() {
-    for fmt in &["png", "jpeg", "wav", "mp3", "mp4"] {
+    for fmt in &["png", "jpeg", "webp", "wav", "mp3", "flac", "mp4", "mov"] {
         let v = create_binary_validator(fmt).unwrap();
         assert!(!v.is_valid(&[]), "Validator should reject empty for {}", fmt);
     }
@@ -826,7 +936,7 @@ fn validators_reject_empty() {
 #[test]
 fn validators_reject_random_data() {
     let data = vec![0x42; 100];
-    for fmt in &["png", "jpeg", "wav", "mp4"] {
+    for fmt in &["png", "jpeg", "webp", "wav", "flac", "mp4"] {
         let v = create_binary_validator(fmt).unwrap();
         assert!(!v.is_valid(&data), "Validator should reject random data for {}", fmt);
     }

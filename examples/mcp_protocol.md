@@ -139,7 +139,7 @@ echo '{"tool": "repair_json", "input": {}}' | ./target/release/anyrepair-mcp
 {
   "type": "error",
   "tool": "repair_json",
-  "error": "Missing 'content' parameter"
+  "error": "missing field 'content'"
 }
 ```
 

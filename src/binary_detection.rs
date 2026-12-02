@@ -1,7 +1,7 @@
 //! Binary format detection using magic bytes.
 //!
-//! Detects image (PNG, JPEG), audio (WAV, MP3), and video (MP4, MOV) formats
-//! from file signatures.
+//! Detects image (PNG, JPEG, WebP), audio (WAV, MP3, FLAC), and video (MP4, MOV)
+//! formats from file signatures.
 
 /// Result of binary format detection with confidence.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -11,7 +11,7 @@ pub struct BinaryDetectionResult {
 }
 
 /// All binary formats supported by anyrepair.
-pub const BINARY_FORMATS: &[&str] = &["png", "jpeg", "wav", "mp3", "mp4", "mov"];
+pub const BINARY_FORMATS: &[&str] = &["png", "jpeg", "webp", "wav", "mp3", "flac", "mp4", "mov"];
 
 /// Detect binary format from magic bytes.
 pub fn detect_binary_format(data: &[u8]) -> Option<BinaryDetectionResult> {
@@ -49,6 +49,22 @@ pub fn detect_binary_format(data: &[u8]) -> Option<BinaryDetectionResult> {
             confidence: 0.95,
         });
     }
+
+    // WebP: RIFF....WEBP (before the bare-RIFF WAV fallback)
+    if data.len() >= 12 && &data[0..4] == b"RIFF" && &data[8..12] == b"WEBP" {
+        return Some(BinaryDetectionResult {
+            format: "webp",
+            confidence: 0.95,
+        });
+    }
+    // WebP with corrupted/case-variant WEBP tag
+    if data.len() >= 12 && &data[0..4] == b"RIFF" && data[8..12].eq_ignore_ascii_case(b"WEBP") {
+        return Some(BinaryDetectionResult {
+            format: "webp",
+            confidence: 0.8,
+        });
+    }
+
     if data.len() >= 4 && &data[0..4] == b"RIFF" {
         return Some(BinaryDetectionResult {
             format: "wav",
@@ -67,6 +83,21 @@ pub fn detect_binary_format(data: &[u8]) -> Option<BinaryDetectionResult> {
         return Some(BinaryDetectionResult {
             format: "mp3",
             confidence: 0.85,
+        });
+    }
+
+    // FLAC: fLaC
+    if data.len() >= 4 && &data[0..4] == b"fLaC" {
+        return Some(BinaryDetectionResult {
+            format: "flac",
+            confidence: 0.95,
+        });
+    }
+    // FLAC with case-variant signature
+    if data.len() >= 4 && data[0..4].eq_ignore_ascii_case(b"fLaC") {
+        return Some(BinaryDetectionResult {
+            format: "flac",
+            confidence: 0.8,
         });
     }
 
@@ -140,6 +171,40 @@ mod tests {
     }
 
     #[test]
+    fn test_detect_webp() {
+        let mut webp = b"RIFF\x24\x00\x00\x00".to_vec();
+        webp.extend_from_slice(b"WEBP");
+        webp.extend_from_slice(b"VP8L");
+        let result = detect_binary_format(&webp);
+        assert_eq!(result.map(|r| r.format), Some("webp"));
+    }
+
+    #[test]
+    fn test_detect_webp_case_variant() {
+        let mut webp = b"RIFF\x24\x00\x00\x00".to_vec();
+        webp.extend_from_slice(b"webp"); // corrupted case
+        webp.extend_from_slice(b"VP8L");
+        let result = detect_binary_format(&webp);
+        assert_eq!(result.map(|r| r.format), Some("webp"));
+        assert_eq!(result.map(|r| r.confidence), Some(0.8));
+    }
+
+    #[test]
+    fn test_detect_flac() {
+        let flac = b"fLaC\x80\x00\x00\x22\x00";
+        let result = detect_binary_format(flac);
+        assert_eq!(result.map(|r| r.format), Some("flac"));
+    }
+
+    #[test]
+    fn test_detect_flac_case_variant() {
+        let flac = b"FLAC\x80\x00\x00\x22\x00";
+        let result = detect_binary_format(flac);
+        assert_eq!(result.map(|r| r.format), Some("flac"));
+        assert_eq!(result.map(|r| r.confidence), Some(0.8));
+    }
+
+    #[test]
     fn test_detect_mp3_id3() {
         let mp3 = b"ID3\x03\x00\x00\x00\x00\x00\x00";
         let result = detect_binary_format(mp3);
@@ -187,6 +252,8 @@ mod tests {
     #[test]
     fn test_is_binary_format() {
         assert!(is_binary_format("png"));
+        assert!(is_binary_format("webp"));
+        assert!(is_binary_format("flac"));
         assert!(is_binary_format("mp4"));
         assert!(!is_binary_format("json"));
         assert!(!is_binary_format("yaml"));

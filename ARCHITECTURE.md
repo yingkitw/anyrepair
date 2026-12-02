@@ -20,7 +20,7 @@ anyrepair/
 │   ├── error.rs
 │   ├── json.rs, yaml.rs, markdown.rs, xml.rs, toml.rs, csv.rs, diff.rs
 │   ├── key_value.rs           # INI, .properties, .env
-│   ├── image.rs, audio.rs, video.rs      # binary media (PNG/JPEG, WAV/MP3, MP4/MOV)
+│   ├── image.rs, audio.rs, video.rs      # binary media (PNG/JPEG/WebP, WAV/MP3/FLAC, MP4/MOV)
 │   ├── binary_detection.rs    # magic-bytes detection for binary media
 │   ├── binary_traits.rs       # BinaryRepair, BinaryValidator
 │   ├── streaming.rs
@@ -112,7 +112,7 @@ Each format repairer typically wraps `GenericRepairer`:
 | `validate` | Validate without repair |
 | `batch` | Directory copy/repair with pattern and `--recursive` |
 | `stream` | Line-oriented large-file repair |
-| `repair-binary` | Repair binary/media files (PNG, JPEG, WAV, MP3, MP4, MOV) |
+| `repair-binary` | Repair binary/media files (PNG, JPEG, WebP, WAV, MP3, FLAC, MP4, MOV) |
 
 Global flags: `--verbose`, `--quiet`.
 
@@ -155,7 +155,7 @@ sequenceDiagram
 
 | Suite | Tests | File |
 |-------|------:|------|
-| Library + modules | 217 | `src/**/*.rs` |
+| Library + modules | 257 | `src/**/*.rs` |
 | Binary (CLI handlers) | 20 | `src/main.rs` |
 | CLI | 15 | `tests/cli_tests.rs` |
 | Integration | 21 | `tests/integration_tests.rs` |
@@ -168,9 +168,9 @@ sequenceDiagram
 | Complex streaming | 18 | `tests/complex_streaming_tests.rs` |
 | Golden master | 26 | `tests/golden_master_tests.rs` |
 | Corpus | 17 | `tests/corpus_tests.rs` |
-| Binary integration | 23 | `tests/binary_tests.rs` |
-| Binary comprehensive | 65 | `tests/binary_comprehensive_tests.rs` |
-| **Total** | **578** | |
+| Binary integration | 33 | `tests/binary_tests.rs` |
+| Binary comprehensive | 74 | `tests/binary_comprehensive_tests.rs` |
+| **Total** | **651** | |
 
 Run: `cargo test`. Benchmarks: `benches/repair_benchmarks.rs` (criterion).
 

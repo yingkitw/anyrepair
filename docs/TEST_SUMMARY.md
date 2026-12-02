@@ -2,7 +2,7 @@
 
 ## Overview
 
-AnyRepair includes **596 comprehensive tests** covering all formats, damage patterns, streaming scenarios, and edge cases with 100% pass rate.
+AnyRepair includes **651 comprehensive tests** covering all formats, damage patterns, streaming scenarios, and edge cases with 100% pass rate.
 
 ## Test Organization
 
@@ -19,8 +19,9 @@ AnyRepair includes **596 comprehensive tests** covering all formats, damage patt
 - **`tests/golden_master_tests.rs`** - Golden master / snapshot tests (26 tests)
 - **`tests/properties_env_tests.rs`** - Properties/env format tests (25 tests)
 - **`tests/corpus_tests.rs`** - Real-world corpus tests (17 tests)
-- **`tests/binary_tests.rs`** - Binary media integration tests (23 tests)
-- **`tests/binary_comprehensive_tests.rs`** - Exhaustive binary media tests (65 tests)
+- **`tests/binary_tests.rs`** - Binary media integration tests (33 tests)
+- **`tests/binary_comprehensive_tests.rs`** - Exhaustive binary media tests (74 tests)
+- **`tests/formal_invariants.rs`** - Formal invariant checks: bounded exhaustive verification, single-fault completeness, proptest laws (14 tests)
 
 ### Test Coverage by Format
 
@@ -36,14 +37,14 @@ AnyRepair includes **596 comprehensive tests** covering all formats, damage patt
 
 ## Test Statistics
 
-- **Total Tests**: 596 tests
+- **Total Tests**: 651 tests
 - **Pass Rate**: 100%
 - **Test Files**: 13
-- **Coverage**: All 16 formats (10 text + 6 binary media) and major features
+- **Coverage**: All 18 formats (10 text + 8 binary media) and major features; formal invariant suite covers idempotency, identity-on-valid, panic freedom, and convergence
 
 ## Test Suite Breakdown
 
-### 1. Unit Tests (235 tests)
+### 1. Unit Tests (257 tests)
 **Location**: `src/lib.rs` and format-specific modules
 
 **Coverage**:
@@ -125,7 +126,7 @@ AnyRepair includes **596 comprehensive tests** covering all formats, damage patt
 
 ### Total Coverage
 ```
-Unit Tests:              235 ✅
+Unit Tests:              257 ✅
 Binary (CLI handlers):    20 ✅
 Damage Scenarios:         18 ✅
 Complex Damage:           18 ✅
@@ -139,14 +140,15 @@ Golden Master:            26 ✅
 Properties/Env:           25 ✅
 Corpus:                  17 ✅
 ─────────────────────────────
-Binary Integration:      23 ✅
-Binary Comprehensive:    65 ✅
+Binary Integration:      33 ✅
+Binary Comprehensive:    74 ✅
+Formal Invariants:       14 ✅
 ─────────────────────────────
-TOTAL:                   596 ✅
+TOTAL:                   651 ✅
 ```
 
 ### Pass Rate
-- **Overall**: 100% (596/596 passing)
+- **Overall**: 100% (651/651 passing)
 - **All Formats**: 10/10 covered (JSON, YAML, Markdown, XML, TOML, CSV, INI, Diff, Properties, Env)
 - **All Features**: Streaming, MCP integration, format auto-detection, validation, key-value repair
 

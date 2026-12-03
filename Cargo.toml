@@ -15,7 +15,7 @@ categories = ["text-processing", "parser-implementations", "development-tools", 
 [dev-dependencies]
 criterion = "0.5"
 proptest = "1.4"
-formalmethods = { path = "../formalmethods-rs", version = "0.2" }
+formalmethods = "0.2"
 
 [[bench]]
 name = "repair_benchmarks"
@@ -37,7 +37,7 @@ path = "src/bin/mcp_server.rs"
 # Release profile optimizations for smaller binary size
 [profile.release]
 opt-level = "z"           # Optimize for size
-lto = true                # Enable Link Time Optimization
+lto = "fat"               # Full LTO across all crates
 codegen-units = 1         # Single codegen unit for better optimization
 strip = true              # Strip symbols from binary
 panic = "abort"           # Abort on panic (smaller binary)

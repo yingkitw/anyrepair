@@ -93,7 +93,7 @@ docker run --rm -i anyrepair anyrepair-mcp
 - **FLAC repair** — `fLaC` signature case repair, truncated metadata-block length clamping (`FlacRepairer`)
 - **Binary format detection** — magic-bytes auto-detection now covers 8 media formats
 - **API**: `BINARY_FORMATS` gains `webp` + `flac`; `WebpRepairer`/`FlacRepairer` re-exported
-- **667 tests**, all passing
+- **684 tests**, all passing
 
 ### Formal validation (2026-12-01)
 
@@ -160,7 +160,7 @@ Structured data from LLMs, APIs, or manual editing is often malformed. AnyRepair
 - Streaming for large files
 - Binary media repair (PNG, JPEG, WebP, WAV, MP3, FLAC, MP4, MOV)
 - Python-compatible JSON API
-- 667 tests (`cargo test`), including a formal-invariants suite (`cargo kani` proofs for detection soundness, panic freedom, and repair idempotency)
+- 684 tests (`cargo test`), including a formal-invariants suite (`cargo kani` proofs for detection soundness, panic freedom, and repair idempotency)
 
 ## Dependencies
 
@@ -332,7 +332,7 @@ cargo kani          # bounded model-checking proofs (src/proofs.rs; `cargo insta
 | Golden master | 26 |
 | Corpus | 17 |
 | Damage + complex damage + complex streaming | 54 |
-| **Total** | **667** |
+| **Total** | **684** |
 
 See [TEST_SUMMARY.md](docs/TEST_SUMMARY.md) for more detail.
 
@@ -370,7 +370,6 @@ See [TEST_SUMMARY.md](docs/TEST_SUMMARY.md) for more detail.
 ## Examples
 
 ```bash
-cargo run --example mcp_repair_json
 cargo run --example mcp_multi_format
 ```
 

@@ -246,7 +246,7 @@ to an idempotent fixpoint within 4 passes (verified exhaustively and by proptest
 
 | Category | Count | Location |
 |----------|------:|----------|
-| Library / module tests | 273 | `src/lib.rs` + modules |
+| Library / module tests | 290 | `src/lib.rs` + modules |
 | Binary (CLI handlers) | 20 | `src/main.rs` |
 | CLI | 15 | `tests/cli_tests.rs` |
 | Integration | 21 | `tests/integration_tests.rs` |
@@ -262,7 +262,7 @@ to an idempotent fixpoint within 4 passes (verified exhaustively and by proptest
 | Binary comprehensive | 74 | `tests/binary_comprehensive_tests.rs` |
 | Golden master | 26 | `tests/golden_master_tests.rs` |
 | Formal invariants | 14 | `tests/formal_invariants.rs` |
-| **Total** | **667** | `cargo test` |
+| **Total** | **684** | `cargo test` |
 
 ## Dependencies (runtime)
 

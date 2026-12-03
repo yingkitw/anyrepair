@@ -37,33 +37,7 @@ cargo run --example repair_json
 
 ## MCP Server Examples
 
-### 1. JSON Repair Example
-
-**File**: `mcp_repair_json.rs`
-
-Demonstrates how to repair malformed JSON using the MCP server:
-- Trailing commas
-- Single quotes
-- Missing quotes
-- Validation
-
-**Run:**
-```bash
-cargo run --example mcp_repair_json
-```
-
-**Output:**
-```
-=== AnyRepair MCP Server - JSON Repair Example ===
-
-Example 1: Repair JSON with trailing comma
--------------------------------------------
-Input:  {"name": "John", "age": 30,}
-Output: {"repaired": "{\"name\": \"John\", \"age\": 30}", "confidence": 0.95, "success": true}
-...
-```
-
-### 2. Multi-Format Example
+### 1. Multi-Format Example
 
 **File**: `mcp_multi_format.rs`
 
@@ -99,35 +73,7 @@ city: New York
 ...
 ```
 
-### 3. Server Usage Pattern Example
-
-**File**: `mcp_server_usage.rs`
-
-Demonstrates real-world usage patterns:
-- Repair and validate workflow
-- Batch repair operations
-- Format detection
-- Error handling
-- Tool discovery
-
-**Run:**
-```bash
-cargo run --example mcp_server_usage
-```
-
-**Output:**
-```
-=== AnyRepair MCP Server - Usage Pattern Example ===
-
-Scenario 1: Repair and validate JSON
-------------------------------------
-Original: {"name": "Alice", "age": 30,}
-Repaired: {"name": "Alice", "age": 30}
-Valid: true
-...
-```
-
-### 4. MCP Protocol Documentation
+### 2. MCP Protocol Documentation
 
 **File**: `mcp_protocol.md`
 
@@ -276,9 +222,7 @@ Run all examples:
 
 ```bash
 cargo run --example repair_json
-cargo run --example mcp_repair_json
 cargo run --example mcp_multi_format
-cargo run --example mcp_server_usage
 cargo run --example binary_repair
 ```
 

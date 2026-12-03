@@ -27,26 +27,27 @@ pub fn replace_word_any<F: Fn(&str) -> String>(
     let bytes = content.as_bytes();
     let mut out = String::with_capacity(content.len());
     let mut i = 0;
+    let mut span = 0;
     while i < bytes.len() {
         let b = bytes[i];
-        // Non-ASCII byte: copy the full UTF-8 sequence verbatim.
+        // Non-ASCII byte: skip the full UTF-8 sequence; it stays inside the
+        // uncopied span and is emitted verbatim with the surrounding text.
         if b >= 0x80 {
-            let cl = utf8_char_len(b);
-            let end = (i + cl).min(bytes.len());
-            out.push_str(&content[i..end]);
-            i = end;
+            i += utf8_char_len(b).min(bytes.len() - i);
             continue;
         }
         let boundary_before = i == 0 || !is_word_char_byte(bytes[i - 1]);
         if boundary_before
             && let Some((w_idx, end)) = match_word_bytes(bytes, i, words) {
+                out.push_str(&content[span..i]);
                 out.push_str(&map(words[w_idx]));
                 i = end;
+                span = i;
                 continue;
             }
-        out.push(b as char);
         i += 1;
     }
+    out.push_str(&content[span..]);
     out
 }
 
@@ -110,28 +111,12 @@ pub(crate) fn skip_whitespace_bytes(content: &str, bytes: &[u8], mut i: usize) -
     i
 }
 
-/// Append the char starting at byte `i` (full UTF-8 sequence if non-ASCII) to
-/// `out`, returning the next byte index. Safe on char boundaries only.
-#[inline]
-pub(crate) fn push_char(content: &str, bytes: &[u8], out: &mut String, i: usize) -> usize {
-    let b = bytes[i];
-    if b >= 0x80 {
-        let cl = utf8_char_len(b);
-        let end = (i + cl).min(bytes.len());
-        out.push_str(&content[i..end]);
-        end
-    } else {
-        out.push(b as char);
-        i + 1
-    }
-}
-
 /// UTF-8 sequence length from the leading byte.
 ///
 /// A leading continuation byte (0x80–0xBF) is invalid UTF-8 but is treated as
 /// a single byte so the scanner can resync without over-reading.
 #[inline]
-fn utf8_char_len(b: u8) -> usize {
+pub(crate) fn utf8_char_len(b: u8) -> usize {
     if b < 0xC0 { 1 } // ASCII (0x00–0x7F) or invalid leading continuation byte (0x80–0xBF)
     else if b < 0xE0 { 2 }
     else if b < 0xF0 { 3 }
@@ -142,10 +127,11 @@ fn utf8_char_len(b: u8) -> usize {
 /// boundary, return `(word_index, end_byte)`.
 fn match_word_bytes(bytes: &[u8], i: usize, words: &[&str]) -> Option<(usize, usize)> {
     let n = bytes.len();
+    let b = bytes[i];
     for (idx, w) in words.iter().enumerate() {
         let wb = w.as_bytes();
         let len = wb.len();
-        if i + len <= n && &bytes[i..i + len] == wb {
+        if wb[0] == b && i + len <= n && &bytes[i..i + len] == wb {
             let after = i + len;
             let boundary_after = after == n || !is_word_char_byte(bytes[after]);
             if boundary_after {
@@ -158,6 +144,9 @@ fn match_word_bytes(bytes: &[u8], i: usize, words: &[&str]) -> Option<(usize, us
 
 /// Replace curly/smart quote characters with straight ASCII equivalents.
 pub fn replace_smart_quotes(content: &str) -> String {
+    if !content.contains(&['\u{201c}', '\u{201d}', '\u{2018}', '\u{2019}'][..]) {
+        return content.to_string();
+    }
     content
         .chars()
         .map(|c| match c {
@@ -174,6 +163,9 @@ pub fn replace_smart_quotes(content: &str) -> String {
 /// then a closing single quote. The inner content is preserved verbatim.
 /// Unmatched opening quotes are left intact.
 pub fn replace_single_quotes(content: &str) -> String {
+    if !content.contains('\'') {
+        return content.to_string();
+    }
     let mut out = String::with_capacity(content.len());
     let mut chars = content.chars().peekable();
     while let Some(c) = chars.next() {
@@ -389,23 +381,6 @@ mod tests {
                 skip_whitespace_bytes(&s, bytes, i) == expected,
                 "skip_whitespace_bytes matches char scan",
             );
-        });
-        assert_eq!(r.verdict, ProofVerdict::Verified);
-    }
-
-    #[test]
-    fn proof_push_char() {
-        let r = proof::verify_with(&proof_opts(), || {
-            let s = sym_string(3);
-            let bytes = s.as_bytes();
-            let k = proof::any_of(&[0usize, 1, 2]);
-            let i = s.char_indices().nth(k).map(|(b, _)| b).unwrap_or(s.len());
-            proof::assume(i < s.len());
-            let c = s[i..].chars().next().unwrap();
-            let mut out = String::new();
-            let next = push_char(&s, bytes, &mut out, i);
-            proof::assert(out == c.to_string(), "push_char appends the char");
-            proof::assert(next == i + c.len_utf8(), "push_char returns next boundary");
         });
         assert_eq!(r.verdict, ProofVerdict::Verified);
     }

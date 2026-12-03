@@ -79,19 +79,28 @@ fn fix_trailing_commas(content: &str) -> String {
         let n = bytes.len();
         let mut out = String::with_capacity(current.len());
         let mut i = 0;
+        let mut span = 0;
         let mut changed = false;
         while i < n {
-            if bytes[i] == b',' {
+            let b = bytes[i];
+            if b >= 0x80 {
+                i += crate::pattern::utf8_char_len(b).min(n - i);
+                continue;
+            }
+            if b == b',' {
                 let j = crate::pattern::skip_whitespace_bytes(&current, bytes, i + 1);
                 if j < n && (bytes[j] == b'}' || bytes[j] == b']') {
-                    // Drop the comma; the whitespace and bracket are emitted below.
+                    // Drop the comma; the whitespace and bracket stay in the span.
+                    out.push_str(&current[span..i]);
                     i += 1;
+                    span = i;
                     changed = true;
                     continue;
                 }
             }
-            i = crate::pattern::push_char(&current, bytes, &mut out, i);
+            i += 1;
         }
+        out.push_str(&current[span..]);
         if !changed {
             return current;
         }
@@ -105,20 +114,28 @@ fn add_missing_quotes(content: &str) -> String {
     let n = bytes.len();
     let mut out = String::with_capacity(content.len());
     let mut i = 0;
+    let mut span = 0;
     while i < n {
         if let Some((g1_start, g1_end, key_start, key_end)) =
             match_missing_quotes(content, bytes, i)
         {
+            out.push_str(&content[span..g1_start]);
             out.push_str(&content[g1_start..g1_end]);
             out.push('"');
             out.push_str(&content[key_start..key_end]);
-            out.push('"');
-            out.push(':');
+            out.push_str("\":");
             i = key_end + 1;
+            span = i;
             continue;
         }
-        i = crate::pattern::push_char(content, bytes, &mut out, i);
+        let b = bytes[i];
+        i += if b >= 0x80 {
+            crate::pattern::utf8_char_len(b).min(n - i)
+        } else {
+            1
+        };
     }
+    out.push_str(&content[span..]);
     out
 }
 
@@ -180,15 +197,20 @@ fn match_key_rest(content: &str, bytes: &[u8], start: usize) -> Option<(usize, u
 
 /// `\b0+(\d+)\b` → `$1`: strip leading zeros from an all-digit number token.
 fn fix_leading_zeros(content: &str) -> String {
-    use crate::pattern::{prev_char_is_word, push_char, word_char_len_at};
+    use crate::pattern::{prev_char_is_word, utf8_char_len, word_char_len_at};
 
     let bytes = content.as_bytes();
     let n = bytes.len();
     let mut out = String::with_capacity(content.len());
     let mut i = 0;
+    let mut span = 0;
     while i < n {
-        let boundary_before = i == 0 || !prev_char_is_word(content, i);
-        if boundary_before && bytes[i].is_ascii_digit() {
+        let b = bytes[i];
+        if b >= 0x80 {
+            i += utf8_char_len(b).min(n - i);
+            continue;
+        }
+        if b.is_ascii_digit() && (i == 0 || !prev_char_is_word(content, i)) {
             let run_start = i;
             while i < n && bytes[i].is_ascii_digit() {
                 i += 1;
@@ -197,28 +219,34 @@ fn fix_leading_zeros(content: &str) -> String {
             let boundary_after = i == n || word_char_len_at(content, bytes, i).is_none();
             if boundary_after && run.len() >= 2 && run.starts_with('0') {
                 let sig = run.trim_start_matches('0');
+                out.push_str(&content[span..run_start]);
                 out.push_str(if sig.is_empty() { "0" } else { sig });
-            } else {
-                out.push_str(run);
+                span = i;
             }
             continue;
         }
-        i = push_char(content, bytes, &mut out, i);
+        i += 1;
     }
+    out.push_str(&content[span..]);
     out
 }
 
 /// `\b(\d+)\.\s*([,}\]])` → `$1$2`: drop a trailing dot before a delimiter.
 fn fix_trailing_dots(content: &str) -> String {
-    use crate::pattern::{prev_char_is_word, push_char, skip_whitespace_bytes};
+    use crate::pattern::{prev_char_is_word, utf8_char_len, skip_whitespace_bytes};
 
     let bytes = content.as_bytes();
     let n = bytes.len();
     let mut out = String::with_capacity(content.len());
     let mut i = 0;
+    let mut span = 0;
     while i < n {
-        let boundary_before = i == 0 || !prev_char_is_word(content, i);
-        if boundary_before && bytes[i].is_ascii_digit() {
+        let b = bytes[i];
+        if b >= 0x80 {
+            i += utf8_char_len(b).min(n - i);
+            continue;
+        }
+        if b.is_ascii_digit() && (i == 0 || !prev_char_is_word(content, i)) {
             let d_start = i;
             while i < n && bytes[i].is_ascii_digit() {
                 i += 1;
@@ -229,33 +257,40 @@ fn fix_trailing_dots(content: &str) -> String {
                 // ("1." → "1"); previously the EOS case was missed, so the fix
                 // only landed on the repair pass after braces were added.
                 if j >= n || bytes[j] == b',' || bytes[j] == b'}' || bytes[j] == b']' {
+                    out.push_str(&content[span..d_start]);
                     out.push_str(&content[d_start..i]);
                     if j < n {
                         out.push(bytes[j] as char);
                     }
                     i = j + 1;
+                    span = i.min(n);
                     continue;
                 }
             }
-            out.push_str(&content[d_start..i]);
             continue;
         }
-        i = push_char(content, bytes, &mut out, i);
+        i += 1;
     }
+    out.push_str(&content[span..]);
     out
 }
 
 /// `\b(\d+\.\d+)\.(\d+)\b` → `$1$2`: drop the second dot in a multi-dotted number.
 fn fix_multiple_dots(content: &str) -> String {
-    use crate::pattern::{prev_char_is_word, push_char, word_char_len_at};
+    use crate::pattern::{prev_char_is_word, utf8_char_len, word_char_len_at};
 
     let bytes = content.as_bytes();
     let n = bytes.len();
     let mut out = String::with_capacity(content.len());
     let mut i = 0;
+    let mut span = 0;
     while i < n {
-        let boundary_before = i == 0 || !prev_char_is_word(content, i);
-        if boundary_before && bytes[i].is_ascii_digit() {
+        let b = bytes[i];
+        if b >= 0x80 {
+            i += utf8_char_len(b).min(n - i);
+            continue;
+        }
+        if b.is_ascii_digit() && (i == 0 || !prev_char_is_word(content, i)) {
             // \d+
             let d1 = i;
             while i < n && bytes[i].is_ascii_digit() {
@@ -278,34 +313,40 @@ fn fix_multiple_dots(content: &str) -> String {
                         let boundary_after = m == n || word_char_len_at(content, bytes, m).is_none();
                         if boundary_after {
                             // group1 = bytes[d1..k] (digits.digits), group2 = bytes[d3..m]
+                            out.push_str(&content[span..d1]);
                             out.push_str(&content[d1..k]);
                             out.push_str(&content[d3..m]);
                             i = m;
+                            span = i;
                             continue;
                         }
                     }
                 }
             }
-            // No match: emit the digit run we consumed.
-            out.push_str(&content[d1..i]);
             continue;
         }
-        i = push_char(content, bytes, &mut out, i);
+        i += 1;
     }
+    out.push_str(&content[span..]);
     out
 }
 
 /// `\b(\d+)\s*(\+|-)\s*(\d+)\b` → `$1e$2$3`: rewrite `N +/- M` as scientific notation.
 fn fix_scientific(content: &str) -> String {
-    use crate::pattern::{prev_char_is_word, push_char, skip_whitespace_bytes, word_char_len_at};
+    use crate::pattern::{prev_char_is_word, skip_whitespace_bytes, utf8_char_len, word_char_len_at};
 
     let bytes = content.as_bytes();
     let n = bytes.len();
     let mut out = String::with_capacity(content.len());
     let mut i = 0;
+    let mut span = 0;
     while i < n {
-        let boundary_before = i == 0 || !prev_char_is_word(content, i);
-        if boundary_before && bytes[i].is_ascii_digit() {
+        let b = bytes[i];
+        if b >= 0x80 {
+            i += utf8_char_len(b).min(n - i);
+            continue;
+        }
+        if b.is_ascii_digit() && (i == 0 || !prev_char_is_word(content, i)) {
             let d1 = i;
             while i < n && bytes[i].is_ascii_digit() {
                 i += 1;
@@ -321,20 +362,22 @@ fn fix_scientific(content: &str) -> String {
                 if k > d3 {
                     let boundary_after = k == n || word_char_len_at(content, bytes, k).is_none();
                     if boundary_after {
+                        out.push_str(&content[span..d1]);
                         out.push_str(&content[d1..i]);
                         out.push('e');
                         out.push(sign as char);
                         out.push_str(&content[d3..k]);
                         i = k;
+                        span = i;
                         continue;
                     }
                 }
             }
-            out.push_str(&content[d1..i]);
             continue;
         }
-        i = push_char(content, bytes, &mut out, i);
+        i += 1;
     }
+    out.push_str(&content[span..]);
     out
 }
 
@@ -766,6 +809,9 @@ impl RepairStrategy for StripJsCommentsStrategy {
     }
 
     fn apply(&self, content: &str) -> Result<String> {
+        if !content.contains("//") && !content.contains("/*") {
+            return Ok(content.to_string());
+        }
         let mut result = String::new();
         let mut in_string = false;
         let mut escaped = false;

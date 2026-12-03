@@ -2,6 +2,13 @@
 
 ## Recently Completed ✅
 
+### Audit fixes + repair throughput (2026-12-03)
+- [x] **Housekeeping** — deleted stale `OPTIMIZATION_SUMMARY.txt`, dead `plugin_config.toml`, `mutants.out.old/`; dropped redundant MCP examples (`mcp_repair_json.rs`, `mcp_server_usage.rs` — `mcp_multi_format.rs` covers both)
+- [x] **`formalmethods` dev-dep** — path dep on `../formalmethods-rs` → crates.io `version = "0.2"` (API verified identical); fresh clones can `cargo test` again
+- [x] **`Cargo.lock` tracked** — removed from `.gitignore` for reproducible binary builds
+- [x] **Repair speed** — span-copy scanning + `contains` gates + `prev_char_is_word` guard ordering in JSON pipeline; ~3.8s → ~1.5s on 6.6MB damaged JSON (noisy host); `push_char` deleted; tests 667 → **684**
+- [x] **Docs resynced** — README, SPEC, ARCHITECTURE, docs/* test counts → 684; CHANGELOG Unreleased updated
+
 ### Mutation testing expansion + formalmethods proofs (2026-12-02)
 - [x] **`format_detection.rs` → 0 missed mutants** (115 mutants: 113 caught, 2 unviable) — was 44 missed; killed via `mutation_guard_*` tests plus removal of 3 provably dead/equivalent code paths (YAML per-line colon scan, diff `l.len() > 2`, markdown ```` ``` ```` disjunct subsumed by `` ` ``)
 - [x] **`pattern.rs` mutation guards** — `mutation_guard`/proof tests for `word_char_len_at`, `prev_char_is_word`, `skip_whitespace_bytes`, `push_char`, `utf8_char_len`

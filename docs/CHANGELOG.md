@@ -8,13 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **formalmethods bounded proofs** — `formalmethods` dev-dep (`path = "../formalmethods-rs"`, `version = "0.2"`); `proof::verify` harnesses in `src/pattern.rs` (6 proofs over a 21-symbol alphabet³: UTF-8 length partition, char-semantic oracles for the byte scanners, `replace_word_any` idempotence) and `src/format_detection.rs` (detection sanity). Panics report `Violated`, doubling as never-panics proofs
+- **formalmethods bounded proofs** — `formalmethods` dev-dependency (`version = "0.2"` from crates.io); `proof::verify` harnesses in `src/pattern.rs` (6 proofs over a 21-symbol alphabet³: UTF-8 length partition, char-semantic oracles for the byte scanners, `replace_word_any` idempotence) and `src/format_detection.rs` (detection sanity). Panics report `Violated`, doubling as never-panics proofs
 - **Mutation-testing expansion** — `format_detection.rs` 44 → **0 missed mutants** (115 mutants: 113 caught, 2 unviable); `pattern.rs` 24 → 0 actionable missed (hang mutants remain as timeouts)
+- **Mutation-guard unit tests** for `json_util` internals (`json_string`, `is_valid_json`, field extraction, boundary parsers, response builders)
 
 ### Changed
 - `pattern::prev_char_is_word` rewritten char-based (`chars().next_back()`) — same semantics, drops the continuation-byte walk and its `bytes` parameter (4 call sites in `json.rs` updated)
 - Dead/equivalent code removed found via mutation analysis: `is_yaml_like` per-line colon rescan, diff `' '`-prefix disjunct (dead after `trim()`), `l.len() > 2` (redundant with `nth(2)`), ```` ``` ```` check (subsumed by `` ` ``)
-- Tests **651 → 667** (unit 257 → 273)
+- **Repair throughput** — span-copy scanning (bulk `push_str` of unmodified spans instead of per-byte pushes) in `replace_word_any` and all six JSON scanners; `prev_char_is_word` moved inside the digit check; first-byte pre-filter in `match_word_bytes`; `contains`-gates for smart quotes, single quotes, and JS comments; `push_char` helper deleted
+- **Housekeeping** — removed stale `OPTIMIZATION_SUMMARY.txt` and dead `plugin_config.toml`; dropped redundant MCP examples (`mcp_repair_json`, `mcp_server_usage`; `mcp_multi_format` retained); `Cargo.lock` now tracked for reproducible binary builds
+- Tests **651 → 684** (unit 273 → 290)
 
 ## [0.2.13] - 2026-12-02
 

@@ -16,11 +16,6 @@ MEMORY.md
 /mutants.out/
 /mutants.out.old/
 
-# Cargo.lock should be committed for binaries but not for libraries
-# Since this is primarily a library, we ignore it
-# Uncomment the next line if you want to track it:
-Cargo.lock
-
 # IDE
 .vscode/
 .idea/

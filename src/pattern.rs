@@ -78,14 +78,13 @@ pub(crate) fn word_char_len_at(content: &str, bytes: &[u8], i: usize) -> Option<
 }
 
 /// True if the char immediately before byte `i` (a char boundary) is a word
-/// char. Walks back over continuation bytes to find the previous char start.
+/// char. `i` must be a char boundary; `i == 0` yields `false`.
 #[inline]
-pub(crate) fn prev_char_is_word(content: &str, bytes: &[u8], i: usize) -> bool {
-    let mut j = i - 1;
-    while j > 0 && bytes[j] & 0xC0 == 0x80 {
-        j -= 1;
-    }
-    word_char_len_at(content, bytes, j).is_some()
+pub(crate) fn prev_char_is_word(content: &str, i: usize) -> bool {
+    content[..i]
+        .chars()
+        .next_back()
+        .is_some_and(|c| c.is_alphanumeric() || c == '_')
 }
 
 /// Skip ASCII and Unicode whitespace starting at byte `i`, returning the next
@@ -295,5 +294,132 @@ mod tests {
         let input = "'hello";
         let result = replace_single_quotes(input);
         assert_eq!(result, "'hello");
+    }
+
+    // --- formalmethods bounded proofs ---
+    // Exhaustive finite-domain checks over a 16-symbol alphabet (incl.
+    // multi-byte UTF-8 lead/continuation coverage). A panic inside a harness
+    // is reported as `Violated`, so these double as never-panics proofs.
+
+    use formalmethods::{ProofOptions, ProofVerdict, proof};
+
+    const BMC_ALPHA: &[char] = &[
+        'a', '_', '1', ' ', '\t', '\n', '\r', '\u{a0}', '\u{2003}', ':', ',', '"', '{', '[', '<', '-',
+        '+', '=', '`', 'é', '中',
+    ];
+
+    fn sym_string(len: usize) -> String {
+        (0..len).map(|_| proof::any_of(BMC_ALPHA)).collect()
+    }
+
+    fn proof_opts() -> ProofOptions {
+        ProofOptions {
+            execution_budget: 400_000,
+            ..proof::default_options()
+        }
+    }
+
+    #[test]
+    fn proof_utf8_char_len_partition() {
+        let r = proof::verify(|| {
+            let b = proof::any::<u8>();
+            let len = utf8_char_len(b);
+            proof::assert((1..=4).contains(&len), "utf8_char_len in 1..=4");
+            proof::assert((len == 1) == (b < 0xC0), "lead < 0xC0 -> 1");
+            proof::assert((len == 2) == (0xC0..0xE0).contains(&b), "0xC0..0xE0 -> 2");
+            proof::assert((len == 3) == (0xE0..0xF0).contains(&b), "0xE0..0xF0 -> 3");
+            proof::assert((len == 4) == (b >= 0xF0), ">= 0xF0 -> 4");
+        });
+        assert_eq!(r.verdict, ProofVerdict::Verified);
+    }
+
+    #[test]
+    fn proof_word_char_len_at_char_semantics() {
+        let r = proof::verify_with(&proof_opts(), || {
+            let s = sym_string(3);
+            let bytes = s.as_bytes();
+            let k = proof::any_of(&[0usize, 1, 2, 3]);
+            let i = s.char_indices().nth(k).map(|(b, _)| b).unwrap_or(s.len());
+            proof::assume(i < s.len());
+            let c = s[i..].chars().next().unwrap();
+            let expected = if c.is_alphanumeric() || c == '_' {
+                Some(c.len_utf8())
+            } else {
+                None
+            };
+            proof::assert(
+                word_char_len_at(&s, bytes, i) == expected,
+                "word_char_len_at matches char semantics",
+            );
+        });
+        assert_eq!(r.verdict, ProofVerdict::Verified);
+    }
+
+    #[test]
+    fn proof_prev_char_is_word() {
+        let r = proof::verify_with(&proof_opts(), || {
+            let s = sym_string(3);
+            let k = proof::any_of(&[1usize, 2, 3]);
+            let i = s.char_indices().nth(k).map(|(b, _)| b).unwrap_or(s.len());
+            let expected = s[..i]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_');
+            proof::assert(
+                prev_char_is_word(&s, i) == expected,
+                "prev_char_is_word matches previous char",
+            );
+        });
+        assert_eq!(r.verdict, ProofVerdict::Verified);
+    }
+
+    #[test]
+    fn proof_skip_whitespace_bytes() {
+        let r = proof::verify_with(&proof_opts(), || {
+            let s = sym_string(3);
+            let bytes = s.as_bytes();
+            let k = proof::any_of(&[0usize, 1, 2, 3]);
+            let i = s.char_indices().nth(k).map(|(b, _)| b).unwrap_or(s.len());
+            let expected = s[i..]
+                .char_indices()
+                .find(|(_, c)| !c.is_whitespace())
+                .map(|(off, _)| i + off)
+                .unwrap_or(s.len());
+            proof::assert(
+                skip_whitespace_bytes(&s, bytes, i) == expected,
+                "skip_whitespace_bytes matches char scan",
+            );
+        });
+        assert_eq!(r.verdict, ProofVerdict::Verified);
+    }
+
+    #[test]
+    fn proof_push_char() {
+        let r = proof::verify_with(&proof_opts(), || {
+            let s = sym_string(3);
+            let bytes = s.as_bytes();
+            let k = proof::any_of(&[0usize, 1, 2]);
+            let i = s.char_indices().nth(k).map(|(b, _)| b).unwrap_or(s.len());
+            proof::assume(i < s.len());
+            let c = s[i..].chars().next().unwrap();
+            let mut out = String::new();
+            let next = push_char(&s, bytes, &mut out, i);
+            proof::assert(out == c.to_string(), "push_char appends the char");
+            proof::assert(next == i + c.len_utf8(), "push_char returns next boundary");
+        });
+        assert_eq!(r.verdict, ProofVerdict::Verified);
+    }
+
+    #[test]
+    fn proof_replace_word_any_idempotent() {
+        // Constant replacement "Z" is not a target word, so a second pass
+        // must be the identity.
+        let r = proof::verify_with(&proof_opts(), || {
+            let s = sym_string(3);
+            let once = replace_word_any(&s, &["a", "b"], |_| "Z".to_string());
+            let twice = replace_word_any(&once, &["a", "b"], |_| "Z".to_string());
+            proof::assert(once == twice, "replace_word_any is idempotent");
+        });
+        assert_eq!(r.verdict, ProofVerdict::Verified);
     }
 }

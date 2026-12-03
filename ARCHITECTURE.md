@@ -155,7 +155,7 @@ sequenceDiagram
 
 | Suite | Tests | File |
 |-------|------:|------|
-| Library + modules | 257 | `src/**/*.rs` |
+| Library + modules | 273 | `src/**/*.rs` |
 | Binary (CLI handlers) | 20 | `src/main.rs` |
 | CLI | 15 | `tests/cli_tests.rs` |
 | Integration | 21 | `tests/integration_tests.rs` |
@@ -170,7 +170,7 @@ sequenceDiagram
 | Corpus | 17 | `tests/corpus_tests.rs` |
 | Binary integration | 33 | `tests/binary_tests.rs` |
 | Binary comprehensive | 74 | `tests/binary_comprehensive_tests.rs` |
-| **Total** | **651** | |
+| **Total** | **667** | |
 
 Run: `cargo test`. Benchmarks: `benches/repair_benchmarks.rs` (criterion).
 

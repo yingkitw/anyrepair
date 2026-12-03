@@ -15,6 +15,7 @@ categories = ["text-processing", "parser-implementations", "development-tools", 
 [dev-dependencies]
 criterion = "0.5"
 proptest = "1.4"
+formalmethods = { path = "../formalmethods-rs", version = "0.2" }
 
 [[bench]]
 name = "repair_benchmarks"

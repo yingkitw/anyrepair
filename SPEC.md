@@ -212,7 +212,14 @@ to an idempotent fixpoint within 4 passes (verified exhaustively and by proptest
    detection soundness (high-confidence detection ⟹ exact magic bytes), panic freedom
    of the detection walker and the WebP/WAV/FLAC chunk walkers and the byte-level
    pattern helpers, and idempotency of container repair, for all inputs within bounds.
-6. **Miri** (`cargo +nightly miri test --lib <module>`) — UB/out-of-bounds checks on
+6. **formalmethods bounded proofs** (`formalmethods` dev-dep, `proof::verify`) —
+   exhaustive finite-domain harnesses over a 21-symbol alphabet³ in `src/pattern.rs`
+   (UTF-8 length partition over all 256 lead bytes, char-semantic oracles for
+   `word_char_len_at`/`prev_char_is_word`/`skip_whitespace_bytes`/`push_char`,
+   `replace_word_any` idempotence) and `src/format_detection.rs` (detection sanity:
+   known format, confidence ∈ [0,1], API agreement). A panic inside a harness
+   reports `Violated`, so proofs double as never-panics checks.
+7. **Miri** (`cargo +nightly miri test --lib <module>`) — UB/out-of-bounds checks on
    the byte-manipulation modules; **overflow-checks** on in release
    (`RUSTFLAGS="-C overflow-checks=on" cargo test --release`).
 
@@ -239,7 +246,7 @@ to an idempotent fixpoint within 4 passes (verified exhaustively and by proptest
 
 | Category | Count | Location |
 |----------|------:|----------|
-| Library / module tests | 257 | `src/lib.rs` + modules |
+| Library / module tests | 273 | `src/lib.rs` + modules |
 | Binary (CLI handlers) | 20 | `src/main.rs` |
 | CLI | 15 | `tests/cli_tests.rs` |
 | Integration | 21 | `tests/integration_tests.rs` |
@@ -255,13 +262,13 @@ to an idempotent fixpoint within 4 passes (verified exhaustively and by proptest
 | Binary comprehensive | 74 | `tests/binary_comprehensive_tests.rs` |
 | Golden master | 26 | `tests/golden_master_tests.rs` |
 | Formal invariants | 14 | `tests/formal_invariants.rs` |
-| **Total** | **651** | `cargo test` |
+| **Total** | **667** | `cargo test` |
 
 ## Dependencies (runtime)
 
 No runtime crate dependencies — `anyrepair` uses only the Rust standard library.
 
-Dev: `criterion`, `proptest`.
+Dev: `criterion`, `proptest`, `formalmethods` (bounded proof harnesses in `src/pattern.rs` and `src/format_detection.rs` test modules).
 
 ## Source layout
 

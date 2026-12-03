@@ -187,7 +187,7 @@ fn fix_leading_zeros(content: &str) -> String {
     let mut out = String::with_capacity(content.len());
     let mut i = 0;
     while i < n {
-        let boundary_before = i == 0 || !prev_char_is_word(content, bytes, i);
+        let boundary_before = i == 0 || !prev_char_is_word(content, i);
         if boundary_before && bytes[i].is_ascii_digit() {
             let run_start = i;
             while i < n && bytes[i].is_ascii_digit() {
@@ -217,7 +217,7 @@ fn fix_trailing_dots(content: &str) -> String {
     let mut out = String::with_capacity(content.len());
     let mut i = 0;
     while i < n {
-        let boundary_before = i == 0 || !prev_char_is_word(content, bytes, i);
+        let boundary_before = i == 0 || !prev_char_is_word(content, i);
         if boundary_before && bytes[i].is_ascii_digit() {
             let d_start = i;
             while i < n && bytes[i].is_ascii_digit() {
@@ -254,7 +254,7 @@ fn fix_multiple_dots(content: &str) -> String {
     let mut out = String::with_capacity(content.len());
     let mut i = 0;
     while i < n {
-        let boundary_before = i == 0 || !prev_char_is_word(content, bytes, i);
+        let boundary_before = i == 0 || !prev_char_is_word(content, i);
         if boundary_before && bytes[i].is_ascii_digit() {
             // \d+
             let d1 = i;
@@ -304,7 +304,7 @@ fn fix_scientific(content: &str) -> String {
     let mut out = String::with_capacity(content.len());
     let mut i = 0;
     while i < n {
-        let boundary_before = i == 0 || !prev_char_is_word(content, bytes, i);
+        let boundary_before = i == 0 || !prev_char_is_word(content, i);
         if boundary_before && bytes[i].is_ascii_digit() {
             let d1 = i;
             while i < n && bytes[i].is_ascii_digit() {

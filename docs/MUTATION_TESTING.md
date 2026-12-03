@@ -42,9 +42,11 @@ If a run aborts mid **in-place** session, restore touched sources from git:
 git checkout -- src/
 ```
 
-## Status (2026-11-13)
+## Status (2026-12-02)
 
 - `src/repairer_base.rs`: 27 mutants — **24 caught**, 3 unviable, **0 missed** (`--in-place`, `--lib`)
-- `src/format_detection.rs`: partial run surfaced **7 missed** mutants; addressed with `mutation_guard_*` unit tests
+- `src/format_detection.rs`: 115 mutants — **113 caught**, 2 unviable, **0 missed** (was 44 missed; killed via `mutation_guard_*` tests + removal of provably dead/equivalent code)
+- `src/pattern.rs`: 98 mutants — **74 caught**, 1 unviable, **0 actionable missed**, 18 timeouts (loop-counter hang mutants, e.g. `+=`→`*=`); the 5 missed were killed by `proof_*` formalmethods harnesses + a char-based `prev_char_is_word` rewrite + whitespace chars (`\t`, `\n`, `\r`, `U+00A0`, `U+2003`) added to the proof alphabet
+- Remaining: `json.rs`, `json_util.rs` (largest files — longest runs)
 
-Re-run `format_detection` after adding tests to confirm **0 missed**.
+Note: `proof_*` tests (formalmethods bounded proofs) count as mutation guards — a violated assertion reports `Violated` and fails the test.

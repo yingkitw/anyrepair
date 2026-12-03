@@ -2,6 +2,12 @@
 
 ## Recently Completed ✅
 
+### Mutation testing expansion + formalmethods proofs (2026-12-02)
+- [x] **`format_detection.rs` → 0 missed mutants** (115 mutants: 113 caught, 2 unviable) — was 44 missed; killed via `mutation_guard_*` tests plus removal of 3 provably dead/equivalent code paths (YAML per-line colon scan, diff `l.len() > 2`, markdown ```` ``` ```` disjunct subsumed by `` ` ``)
+- [x] **`pattern.rs` mutation guards** — `mutation_guard`/proof tests for `word_char_len_at`, `prev_char_is_word`, `skip_whitespace_bytes`, `push_char`, `utf8_char_len`
+- [x] **formalmethods bounded proofs** (`formalmethods = { path = "../formalmethods-rs", version = "0.2" }` dev-dep) — `proof::verify`/`verify_with` harnesses in `src/pattern.rs` (6 proofs: utf8_char_len partition over all 256 bytes, char-semantic oracles for the byte scanners, replace_word_any idempotence) and `src/format_detection.rs` (detect sanity over 18-symbol alphabet³: known format, confidence ∈ [0,1], API agreement). Panics inside a harness report `Violated`, so proofs double as never-panics checks
+- [x] **Dead-code findings from mutation analysis** — `is_yaml_like` per-line rescan was unreachable (`trimmed.contains(":")` subsumes it); diff `' '`-prefix disjunct was dead because lines are trimmed before prefix checks; `l.len() > 2` redundant given `nth(2).is_some_and`; ```` ``` ```` check subsumed by `` ` ``
+
 ### Formal validation (2026-12-01)
 - [x] **Formal-invariants suite** (`tests/formal_invariants.rs`, 14 tests) — bounded exhaustive verification (16-symbol alphabets: all formats ≤ len 3, JSON ≤ len 4), exhaustive single-fault binary corruption, exhaustive single-deletion damage model, FLAC/RIFF tiny-input idempotency sweeps, proptest convergence/determinism laws
 - [x] **Kani proofs** (`src/proofs.rs`, `cargo kani`) — detection soundness, panic freedom of detection/chunk walkers/pattern helpers, repair idempotency; `cfg(kani)` registered in Cargo `[lints]`
@@ -93,7 +99,7 @@
 - [x] **Docker image** — Containerized CLI/MCP (`Dockerfile` in repo; local build only — **no registry/CI publish**, out of scope)
 
 ### Testing
-- [x] **Mutation testing (scoped)** — see `docs/MUTATION_TESTING.md`; expand to `json.rs` / `json_util.rs` / `pattern.rs` on a machine with free disk
+- [x] **Mutation testing (scoped)** — see `docs/MUTATION_TESTING.md`; `repairer_base` 0 missed, `format_detection` 0 missed (2026-12-02), `pattern.rs` re-run in progress; `json.rs` / `json_util.rs` remain (largest files, longest runs)
 - [x] Golden master + properties/env suites
 
 ## Out of scope (explicit)

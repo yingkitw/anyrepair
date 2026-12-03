@@ -129,10 +129,6 @@ fn is_yaml_like(trimmed: &str) -> bool {
         return false;
     }
     trimmed.contains(":")
-        || trimmed.lines().any(|line| {
-            let line = line.trim();
-            line.contains(":") && !line.starts_with('"') && !line.starts_with('{')
-        })
 }
 
 fn is_xml_like(trimmed: &str) -> bool {
@@ -281,14 +277,12 @@ fn is_diff_like(trimmed: &str) -> bool {
                 }
                 // YAML list items start with "- " followed by content
                 if l.starts_with("- ")
-                    && l.len() > 2
                     && l.chars().nth(2).is_some_and(|c| c.is_alphanumeric())
                 {
                     return false;
                 }
-                l.starts_with('+')
-                    || l.starts_with('-')
-                    || (l.starts_with(' ') && !l.starts_with("@@"))
+                // `l` is trimmed, so ' ' context markers never survive here
+                l.starts_with('+') || l.starts_with('-')
             })
             .count();
         if diff_line_count as f64 / lines.len() as f64 > 0.5 {
@@ -303,7 +297,6 @@ fn is_markdown_like(trimmed: &str) -> bool {
         return false;
     }
     trimmed.starts_with('#')
-        || trimmed.contains("```")
         || trimmed.contains("**")
         || trimmed.contains("*")
         || trimmed.contains("`")
@@ -607,7 +600,143 @@ mod tests {
         assert!(!is_yaml_like("[1,2]"));
         assert!(!is_yaml_like("{key: value}"));
         assert!(is_yaml_like("title: Hello"));
-        // Colon inside quotes still counts via `contains(":")` — kills `&&` on line 131.
-        assert!(is_yaml_like("\"key: value\""));
+    }
+
+    #[test]
+    fn mutation_guard_json_confidence_array_fragment() {
+        // '[' without closing ']' must score as fragment (0.75), not bracketed (0.95)
+        let frag = detect_format_with_confidence("[1, 2").unwrap();
+        assert_eq!(frag.format, "json");
+        assert_eq!(frag.confidence, 0.75);
+    }
+
+    #[test]
+    fn mutation_guard_is_xml_like_requires_gt_and_close_tag() {
+        // '<' without '>' is not XML
+        assert!(!is_xml_like("<unclosed"));
+        // '</' without '>' is not a close tag
+        assert!(!is_xml_like("a </ b"));
+        // '<' and '>' without '</' mid-string is not XML
+        assert!(!is_xml_like("a < b > c"));
+        // Mid-string real tag pair still counts
+        assert!(is_xml_like("text <b>bold</b> tail"));
+    }
+
+    #[test]
+    fn mutation_guard_is_toml_like_rejects_angle_and_hash_starts() {
+        assert!(!is_toml_like("<x = \"v\""));
+        assert!(!is_toml_like("#x = \"v\""));
+        assert!(!is_toml_like("{a = \"v\""));
+        // [[array-of-tables]] alone is a TOML signal even though it starts with '['
+        assert!(is_toml_like("[[bin]]"));
+    }
+
+    #[test]
+    fn mutation_guard_is_csv_like_rejects_structural_starts() {
+        assert!(!is_csv_like("{\"a\":1,\n\"b\":2}"));
+        assert!(!is_csv_like("[1,2\n3,4]"));
+        assert!(!is_csv_like("<a,b\nc,d>"));
+        assert!(!is_csv_like("# a,b\n# c,d"));
+    }
+
+    #[test]
+    fn mutation_guard_is_ini_like_section_rules() {
+        // Starts with '[' but no ']' anywhere
+        assert!(!is_ini_like("[unclosed\nkey=value"));
+        // Section line containing ',' is rejected even mid-file
+        assert!(!is_ini_like("key=value\n[a,b]\nx=y"));
+        // A ']' without a leading '[' on the same line is not a section
+        assert!(!is_ini_like("k=v\nabc]def\nx=y"));
+    }
+
+    #[test]
+    fn mutation_guard_is_env_like_rejects_prefixed_and_punctuated() {
+        // '{' / '<' / ':' / ',' disqualify even with uppercase keys present
+        assert!(!is_env_like("{\nA=b"));
+        assert!(!is_env_like("<x\nA=b"));
+        assert!(!is_env_like("A=b:c"));
+        assert!(!is_env_like("A=b,c"));
+        // '#' comment lines containing '=' must not dilute the uppercase ratio
+        assert!(is_env_like("A=b\nk=v\n# note=x"));
+    }
+
+    #[test]
+    fn mutation_guard_is_properties_like_comment_and_punctuated() {
+        // '<' start disqualifies
+        assert!(!is_properties_like("<tag\nk=v"));
+        assert!(!is_properties_like("<x\nk=v"));
+        // ':' disqualifies even with '=' present
+        assert!(!is_properties_like("k=v:x"));
+        // A '#' comment containing '=' is not a property line
+        assert!(!is_properties_like("# a=b"));
+    }
+
+    #[test]
+    fn mutation_guard_is_diff_like_hunk_and_header_rules() {
+        // '@@' hunk needs TWO markers
+        assert!(!is_diff_like("@@onlyone"));
+        // Lone '@@ ... @@' hunk header is sufficient
+        assert!(is_diff_like("@@ -1 +1 @@\nplain\ntext"));
+        // '--- ' without '+++ ' is not a diff header pair
+        assert!(!is_diff_like("--- a/file\nplain\ntext"));
+        // Exactly two diff-prefix lines out of four is not a majority
+        assert!(!is_diff_like("+a\n+b\np1\np2"));
+        // Three or more diff-prefix lines out of three is
+        assert!(is_diff_like("+a\n+b\nplain"));
+        // Two lines total never reach the ratio check
+        assert!(!is_diff_like("+a\n+b"));
+        // A single '+' line is not a diff
+        assert!(!is_diff_like("+a"));
+    }
+
+    #[test]
+    fn mutation_guard_is_diff_like_yaml_exclusions() {
+        // '- ' followed by non-alphanumeric is a diff line, not a YAML item
+        assert!(is_diff_like("- !x\n+a\np"));
+        // ' ' context markers are trimmed away before prefix checks, so
+        // context-only input is not a diff; '+/-' lines still count
+        assert!(!is_diff_like(" ctx\n ctx2\nplain"));
+        assert!(is_diff_like(" ctx\n+a\n-b"));
+        // Bare '---'/'+++' separator lines are excluded from the count
+        assert!(!is_diff_like("---\n+++\nplain"));
+        // '+++' alone is not a diff line
+        assert!(!is_diff_like("+++\n+++\nplain"));
+        // Ratio boundary: exactly 0.5 is not a diff
+        assert!(!is_diff_like("+a\n+b\np1\np2"));
+        // One diff line in four is below threshold
+        assert!(!is_diff_like("+a\np1\np2\np3"));
+    }
+
+    // --- formalmethods bounded proof ---
+    // Exhaustive check over a 18-symbol alphabet^3: detection never panics,
+    // always returns a known format with confidence in [0, 1], and
+    // `detect_format` agrees with `detect_format_with_confidence`.
+
+    #[test]
+    fn proof_detect_format_sanity() {
+        use formalmethods::{ProofVerdict, proof};
+
+        const ALPHA: &[char] = &[
+            'a', ':', ',', '=', '"', '\'', '{', '}', '[', ']', '<', '>', '-', '+', '@', '#', ' ', '\n',
+        ];
+        const KNOWN: &[&str] = &[
+            "json", "diff", "yaml", "xml", "toml", "csv", "env", "properties", "ini", "markdown",
+        ];
+
+        let r = proof::verify(|| {
+            let s: String = (0..3).map(|_| proof::any_of(ALPHA)).collect();
+            if let Some(res) = detect_format_with_confidence(&s) {
+                proof::assert(KNOWN.contains(&res.format), "format is known");
+                proof::assert(
+                    (0.0..=1.0).contains(&res.confidence),
+                    "confidence in [0, 1]",
+                );
+                proof::assert(
+                    detect_format(&s) == Some(res.format),
+                    "detect_format agrees",
+                );
+            }
+        });
+        assert_eq!(r.verdict, ProofVerdict::Verified);
     }
 }

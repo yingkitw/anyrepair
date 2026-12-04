@@ -4,7 +4,7 @@
 
 AnyRepair is a deterministic, heuristic-based Rust library and CLI for repairing malformed structured data. It uses pattern matching and ordered repair strategies—no machine learning and no external API calls.
 
-**Current version:** 0.2.13 (Rust edition 2024).
+**Current version:** 0.2.14 (Rust edition 2024).
 
 ## Supported formats
 
@@ -156,6 +156,10 @@ The repairer-based equivalent is `create_repairer("json")` (a `JsonRepairer`) us
 
 ## MCP
 
+Repair and validate tools reject `content` longer than **`MCP_MAX_CONTENT_BYTES`** (16 MiB,
+`src/mcp_server.rs`) with a clear error — limits accidental agent-driven memory blowups.
+For larger inputs use the CLI or streaming API on trusted paths.
+
 - Binary: `anyrepair-mcp`
 - **12 tools:** `repair`, `repair_<format>` × 10, `validate`
 - JSON-line protocol on stdin/stdout
@@ -179,8 +183,9 @@ Public functions return `crate::Result<T>` (`Result<T, RepairError>`).
 
 ## Formal validation
 
-The repair pipeline's contract is machine-checked in `tests/formal_invariants.rs`
-(native) and `src/proofs.rs` (Kani bounded model checking, `cargo kani`).
+The repair pipeline's contract is machine-checked in `tests/formal_invariants.rs`,
+`tests/proof_pipeline.rs`, and `proof::*` harnesses in `src/pattern.rs` /
+`src/format_detection.rs`.
 
 ### Invariants
 
@@ -208,18 +213,17 @@ to an idempotent fixpoint within 4 passes (verified exhaustively and by proptest
    text document (realistic damage model), convergence-checked.
 4. **Property-based falsification** — proptest laws over arbitrary Unicode strings
    and arbitrary byte vectors.
-5. **Kani bounded model checking** (`cargo kani`, `src/proofs.rs`) — symbolic proofs:
-   detection soundness (high-confidence detection ⟹ exact magic bytes), panic freedom
-   of the detection walker and the WebP/WAV/FLAC chunk walkers and the byte-level
-   pattern helpers, and idempotency of container repair, for all inputs within bounds.
-6. **formalmethods bounded proofs** (`formalmethods` dev-dep, `proof::verify`) —
+5. **formalmethods bounded proofs** (`formalmethods` dev-dep, `proof::verify`) —
+   `tests/proof_pipeline.rs` (detection panic freedom, MP3 validator panic freedom,
+   high-confidence detection soundness for all wired binary formats) plus harnesses
+   in `src/pattern.rs` / `src/format_detection.rs` —
    exhaustive finite-domain harnesses over a 21-symbol alphabet³ in `src/pattern.rs`
    (UTF-8 length partition over all 256 lead bytes, char-semantic oracles for
-   `word_char_len_at`/`prev_char_is_word`/`skip_whitespace_bytes`/`push_char`,
-   `replace_word_any` idempotence) and `src/format_detection.rs` (detection sanity:
+   `word_char_len_at`/`prev_char_is_word`/`skip_whitespace_bytes`, quote
+   normalization + `replace_word_any` idempotence) and `src/format_detection.rs` (detection sanity:
    known format, confidence ∈ [0,1], API agreement). A panic inside a harness
    reports `Violated`, so proofs double as never-panics checks.
-7. **Miri** (`cargo +nightly miri test --lib <module>`) — UB/out-of-bounds checks on
+6. **Miri** (`cargo +nightly miri test --lib <module>`) — UB/out-of-bounds checks on
    the byte-manipulation modules; **overflow-checks** on in release
    (`RUSTFLAGS="-C overflow-checks=on" cargo test --release`).
 
@@ -246,7 +250,7 @@ to an idempotent fixpoint within 4 passes (verified exhaustively and by proptest
 
 | Category | Count | Location |
 |----------|------:|----------|
-| Library / module tests | 290 | `src/lib.rs` + modules |
+| Library / module tests | 292 | `src/lib.rs` + modules |
 | Binary (CLI handlers) | 20 | `src/main.rs` |
 | CLI | 15 | `tests/cli_tests.rs` |
 | Integration | 21 | `tests/integration_tests.rs` |
@@ -262,7 +266,8 @@ to an idempotent fixpoint within 4 passes (verified exhaustively and by proptest
 | Binary comprehensive | 74 | `tests/binary_comprehensive_tests.rs` |
 | Golden master | 26 | `tests/golden_master_tests.rs` |
 | Formal invariants | 14 | `tests/formal_invariants.rs` |
-| **Total** | **684** | `cargo test` |
+| Proof pipeline (`formalmethods`) | 3 | `tests/proof_pipeline.rs` |
+| **Total** | **689** | `cargo test` |
 
 ## Dependencies (runtime)
 

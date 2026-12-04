@@ -20,10 +20,6 @@ mod pattern;
 pub mod repairer_base;
 pub mod streaming;
 
-/// Kani bounded model-checking proofs (verified with `cargo kani`; not
-/// compiled in normal builds).
-#[cfg(kani)]
-mod proofs;
 pub mod toml;
 pub mod traits;
 pub mod video;
@@ -38,7 +34,7 @@ pub use error::{RepairError, Result};
 pub use image::{JpegRepairer, PngRepairer, WebpRepairer};
 pub use json::JsonRepairer;
 pub use key_value::{EnvRepairer, IniRepairer, PropertiesRepairer};
-pub use mcp_server::AnyrepairMcpServer;
+pub use mcp_server::{AnyrepairMcpServer, MCP_MAX_CONTENT_BYTES};
 pub use streaming::StreamingRepair;
 pub use traits::Repair;
 pub use video::{MovRepairer, Mp4Repairer};

@@ -2,6 +2,11 @@
 
 ## Recently Completed ✅
 
+### Docs audit sync (2025-12-04)
+- [x] Test count **689** (292 unit + `proof_pipeline` 3); **8** binary formats in ARCHITECTURE
+- [x] **MCP content cap** — `MCP_MAX_CONTENT_BYTES` (16 MiB) + `test_mcp_rejects_oversized_content`
+- [x] Kani → `formalmethods` migration documented; `docs/index.html` / MCP_IMPLEMENTATION counts updated
+
 ### Audit fixes + repair throughput (2026-12-03)
 - [x] **Housekeeping** — deleted stale `OPTIMIZATION_SUMMARY.txt`, dead `plugin_config.toml`, `mutants.out.old/`; dropped redundant MCP examples (`mcp_repair_json.rs`, `mcp_server_usage.rs` — `mcp_multi_format.rs` covers both)
 - [x] **`formalmethods` dev-dep** — path dep on `../formalmethods-rs` → crates.io `version = "0.2"` (API verified identical); fresh clones can `cargo test` again
@@ -17,7 +22,7 @@
 
 ### Formal validation (2026-12-01)
 - [x] **Formal-invariants suite** (`tests/formal_invariants.rs`, 14 tests) — bounded exhaustive verification (16-symbol alphabets: all formats ≤ len 3, JSON ≤ len 4), exhaustive single-fault binary corruption, exhaustive single-deletion damage model, FLAC/RIFF tiny-input idempotency sweeps, proptest convergence/determinism laws
-- [x] **Kani proofs** (`src/proofs.rs`, `cargo kani`) — detection soundness, panic freedom of detection/chunk walkers/pattern helpers, repair idempotency; `cfg(kani)` registered in Cargo `[lints]`
+- [x] ~~Kani proofs~~ → removed 2025-12-04; replaced by `tests/proof_pipeline.rs` + existing `formalmethods` harnesses
 - [x] **Miri** clean on byte-manipulation modules (image/audio/binary_detection/pattern/json/json_util/streaming/format_detection); formal suite passes with `-C overflow-checks=on` release
 - [x] **8 real bugs found & fixed** — XML divergent closer-rewriting, CSV quote ping-pong + divergent header rows, JSON comma/dot/prose-byte-length/brace-wrap idempotency, diff header layering, WebP/WAV/MP3 validators weaker than their repairers (now chunk-walking, spec-exact)
 - [x] **SPEC.md "Formal validation" section** — invariants I1–I6, evidence tiers, documented deviations (MP3 trailing-null normalization; stabilization scope)

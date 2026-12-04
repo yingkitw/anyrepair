@@ -22,8 +22,8 @@
 //! repair's trailing-null normalization may legitimately change bytes the
 //! validator does not cover — MP3 is therefore excluded from I1 (see SPEC.md).
 //!
-//! Companion proofs: `cargo kani` (bounded model checking, `src/proofs.rs`)
-//! and `cargo +nightly miri test` (UB detection). See SPEC.md.
+//! Companion proofs: `formalmethods::proof` in `tests/proof_pipeline.rs` and
+//! `src/pattern.rs` / `src/format_detection.rs`; Miri UB detection. See SPEC.md.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -488,9 +488,8 @@ fn exhaustive_binary_single_fault_completeness() {
 fn exhaustive_flac_riff_tiny_inputs_idempotent() {
     // Complete case analysis: every byte string of length ≤ 4 over FLAC/RIFF-
     // relevant alphabets, explicit-format repair must be idempotent and never
-    // panic. (Kani's symbolic version of this proof is memory-infeasible — the
-    // two sequential container repairs blow up CBMC's formula — but this scope
-    // is small enough to check exhaustively, which is stronger for the scope.)
+    // panic. Symbolic container-repair at wider bounds is memory-infeasible; this
+    // scope is small enough to check exhaustively.
     const FLAC_ALPHABET: [u8; 8] = [0x00, 0x66, 0x6C, 0x61, 0x43, 0x80, 0x22, 0xFF];
     const RIFF_ALPHABET: [u8; 8] = [0x00, 0x52, 0x49, 0x46, 0x57, 0x45, 0x16, 0x80];
 

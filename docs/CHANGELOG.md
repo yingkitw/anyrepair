@@ -7,17 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.14] - 2025-12-04
+
 ### Added
-- **formalmethods bounded proofs** — `formalmethods` dev-dependency (`version = "0.2"` from crates.io); `proof::verify` harnesses in `src/pattern.rs` (6 proofs over a 21-symbol alphabet³: UTF-8 length partition, char-semantic oracles for the byte scanners, `replace_word_any` idempotence) and `src/format_detection.rs` (detection sanity). Panics report `Violated`, doubling as never-panics proofs
-- **Mutation-testing expansion** — `format_detection.rs` 44 → **0 missed mutants** (115 mutants: 113 caught, 2 unviable); `pattern.rs` 24 → 0 actionable missed (hang mutants remain as timeouts)
-- **Mutation-guard unit tests** for `json_util` internals (`json_string`, `is_valid_json`, field extraction, boundary parsers, response builders)
+- **formalmethods bounded proofs** — `formalmethods` 0.2.2 dev-dependency; `proof::verify` in `src/pattern.rs` (7), `src/format_detection.rs` (1), `tests/proof_pipeline.rs` (3). Replaces Kani (`src/proofs.rs`, `cargo kani`, `cfg(kani)` lint)
+- **MCP content cap** — `MCP_MAX_CONTENT_BYTES` (16 MiB) on repair/validate tools
 
 ### Changed
-- `pattern::prev_char_is_word` rewritten char-based (`chars().next_back()`) — same semantics, drops the continuation-byte walk and its `bytes` parameter (4 call sites in `json.rs` updated)
-- Dead/equivalent code removed found via mutation analysis: `is_yaml_like` per-line colon rescan, diff `' '`-prefix disjunct (dead after `trim()`), `l.len() > 2` (redundant with `nth(2)`), ```` ``` ```` check (subsumed by `` ` ``)
-- **Repair throughput** — span-copy scanning (bulk `push_str` of unmodified spans instead of per-byte pushes) in `replace_word_any` and all six JSON scanners; `prev_char_is_word` moved inside the digit check; first-byte pre-filter in `match_word_bytes`; `contains`-gates for smart quotes, single quotes, and JS comments; `push_char` helper deleted
-- **Housekeeping** — removed stale `OPTIMIZATION_SUMMARY.txt` and dead `plugin_config.toml`; dropped redundant MCP examples (`mcp_repair_json`, `mcp_server_usage`; `mcp_multi_format` retained); `Cargo.lock` now tracked for reproducible binary builds
-- Tests **651 → 684** (unit 273 → 290)
+- **689 tests** (was 684): proof harness + MCP oversize regression test
+- Docs aligned: 8 binary formats, formal validation tiers, test inventory
 
 ## [0.2.13] - 2026-12-02
 
@@ -32,7 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Formal validation (2026-12-01)
 
 - **Formal-invariants suite** (`tests/formal_invariants.rs`, 14 tests): bounded exhaustive verification over 16-symbol alphabets (all formats ≤ len 3, JSON ≤ len 4), exhaustive single-fault binary corruption (all positions × {0x00, 0xFF, 0x41} per fixture), exhaustive single-deletion damage model, FLAC/RIFF tiny-input idempotency sweeps, and proptest convergence/determinism laws
-- **Kani bounded model-checking proofs** (`src/proofs.rs`, `cargo kani`): detection soundness (high-confidence ⟹ exact magic bytes), panic freedom of the binary detection walker and WebP/WAV/FLAC chunk walkers and byte-level pattern helpers, idempotency of container repair — all with symbolic inputs within bounds
+- **Kani proofs** (`src/proofs.rs`, `cargo kani`) for bounded pipeline checks (superseded in 0.2.14 by `formalmethods::proof`)
 - **Miri UB checks** clean over the byte-manipulation modules; formal suite passes with `-C overflow-checks=on` in release
 - **Invariant violations found and fixed** (8):
   1. `json::StripTrailingContentStrategy` kept appending structural chars after the JSON end → unbalanced output, non-idempotent
@@ -362,6 +360,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Basic CLI interface
 - Comprehensive test suite
 
+[0.2.14]: https://github.com/yingkitw/anyrepair/compare/v0.2.13...v0.2.14
 [0.2.13]: https://github.com/yingkitw/anyrepair/compare/v0.2.12...v0.2.13
 [0.2.12]: https://github.com/yingkitw/anyrepair/compare/v0.2.11...v0.2.12
 [0.2.11]: https://github.com/yingkitw/anyrepair/compare/v0.2.9...v0.2.11

@@ -8,6 +8,20 @@ use crate::json_util::{
 };
 use std::collections::HashMap;
 
+/// Max `content` length for MCP repair/validate tools (bytes). Guards agent-driven DoS.
+pub const MCP_MAX_CONTENT_BYTES: usize = 16 * 1024 * 1024;
+
+fn check_mcp_content_len(content: &str) -> Result<(), String> {
+    if content.len() > MCP_MAX_CONTENT_BYTES {
+        return Err(format!(
+            "content exceeds MCP limit ({} bytes; max {})",
+            content.len(),
+            MCP_MAX_CONTENT_BYTES
+        ));
+    }
+    Ok(())
+}
+
 /// Tool definition for MCP
 #[derive(Clone, Debug)]
 pub struct Tool {
@@ -104,6 +118,7 @@ impl AnyrepairMcpServer {
             .content
             .as_deref()
             .ok_or("Missing 'content' parameter")?;
+        check_mcp_content_len(content)?;
 
         let repaired = crate::repair(content).map_err(|e| format!("Repair failed: {}", e))?;
 
@@ -119,6 +134,7 @@ impl AnyrepairMcpServer {
             .content
             .as_deref()
             .ok_or("Missing 'content' parameter")?;
+        check_mcp_content_len(content)?;
 
         let mut repairer = crate::create_repairer(format)
             .map_err(|e| format!("{} repair failed: {}", format, e))?;
@@ -136,6 +152,7 @@ impl AnyrepairMcpServer {
             .content
             .as_deref()
             .ok_or("Missing 'content' parameter")?;
+        check_mcp_content_len(content)?;
 
         let format = input
             .format
@@ -903,6 +920,15 @@ mod tests {
         );
         let result = call(&server, "repair_json", &input);
         assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_mcp_rejects_oversized_content() {
+        let server = AnyrepairMcpServer::new();
+        let big = "x".repeat(MCP_MAX_CONTENT_BYTES + 1);
+        let input = tool_input_json(&big);
+        let err = call(&server, "repair_json", &input).unwrap_err();
+        assert!(err.contains("MCP limit"));
     }
 
     // ===== Validate After Repair Round-Trip Tests =====

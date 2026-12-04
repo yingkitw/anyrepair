@@ -41,7 +41,7 @@ Single source of truth for supported formats, factories, and top-level helpers:
 | Constant / function | Role |
 |---------------------|------|
 | `SUPPORTED_FORMATS` | Canonical format names (10 text formats) |
-| `BINARY_FORMATS` | Canonical binary media format names (6 formats) |
+| `BINARY_FORMATS` | Canonical binary media format names (8 formats: PNG, JPEG, WebP, WAV, MP3, FLAC, MP4, MOV) |
 | `normalize_format` | Aliases: `yml` → `yaml`, `md` → `markdown` |
 | `create_repairer` / `create_validator` | `Box<dyn …>` factories |
 | `detect_format` | Delegates to `format_detection` |
@@ -155,7 +155,7 @@ sequenceDiagram
 
 | Suite | Tests | File |
 |-------|------:|------|
-| Library + modules | 290 | `src/**/*.rs` |
+| Library + modules | 292 | `src/**/*.rs` |
 | Binary (CLI handlers) | 20 | `src/main.rs` |
 | CLI | 15 | `tests/cli_tests.rs` |
 | Integration | 21 | `tests/integration_tests.rs` |
@@ -170,7 +170,9 @@ sequenceDiagram
 | Corpus | 17 | `tests/corpus_tests.rs` |
 | Binary integration | 33 | `tests/binary_tests.rs` |
 | Binary comprehensive | 74 | `tests/binary_comprehensive_tests.rs` |
-| **Total** | **684** | |
+| Formal invariants | 14 | `tests/formal_invariants.rs` |
+| Proof pipeline (`formalmethods`) | 3 | `tests/proof_pipeline.rs` |
+| **Total** | **689** | |
 
 Run: `cargo test`. Benchmarks: `benches/repair_benchmarks.rs` (criterion).
 

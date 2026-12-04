@@ -12,6 +12,10 @@ AnyRepair now exposes its repair functionality as an **MCP (Model Context Protoc
 - **Confidence scoring**: Get confidence scores for repairs
 - **Streaming support**: Handle large files efficiently
 
+### Limits
+
+- **`content` size**: MCP repair/validate tools reject payloads over **16 MiB** (`MCP_MAX_CONTENT_BYTES` in `mcp_server.rs`). Use the CLI or streaming repair for larger inputs.
+
 ## Installation
 
 ### From Source

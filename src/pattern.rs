@@ -397,4 +397,17 @@ mod tests {
         });
         assert_eq!(r.verdict, ProofVerdict::Verified);
     }
+
+    /// Former Kani `replace_smart_quotes_is_idempotent` — 4^4 = 256 paths.
+    #[test]
+    fn proof_quote_normalization_idempotent() {
+        const QUOTE_ALPHA: &[char] = &['a', ' ', '\'', '\u{2018}'];
+        let r = proof::verify(|| {
+            let s: String = (0..4).map(|_| proof::any_of(QUOTE_ALPHA)).collect();
+            let once = replace_single_quotes(&replace_smart_quotes(&s));
+            let twice = replace_single_quotes(&replace_smart_quotes(&once));
+            proof::assert(once == twice, "smart+single quote normalization idempotent");
+        });
+        assert_eq!(r.verdict, ProofVerdict::Verified);
+    }
 }

@@ -2,7 +2,7 @@
 
 ## Overview
 
-AnyRepair includes **684 comprehensive tests** covering all formats, damage patterns, streaming scenarios, and edge cases with 100% pass rate.
+AnyRepair includes **689 comprehensive tests** covering all formats, damage patterns, streaming scenarios, and edge cases with 100% pass rate.
 
 ## Test Organization
 
@@ -22,7 +22,8 @@ AnyRepair includes **684 comprehensive tests** covering all formats, damage patt
 - **`tests/binary_tests.rs`** - Binary media integration tests (33 tests)
 - **`tests/binary_comprehensive_tests.rs`** - Exhaustive binary media tests (74 tests)
 - **`tests/formal_invariants.rs`** - Formal invariant checks: bounded exhaustive verification, single-fault completeness, proptest laws (14 tests)
-- **formalmethods bounded proofs** - `proof::verify` harnesses in `src/pattern.rs` (6) and `src/format_detection.rs` (1): exhaustive finite-domain checks over symbolic alphabets; panics report `Violated`
+- **`tests/proof_pipeline.rs`** - `formalmethods::proof` harnesses: detection/MP3 panic freedom, full high-confidence magic-byte soundness (3 tests)
+- **formalmethods bounded proofs** - `proof::verify` harnesses in `src/pattern.rs` (7) and `src/format_detection.rs` (1): exhaustive finite-domain checks over symbolic alphabets; panics report `Violated`
 
 ### Test Coverage by Format
 
@@ -38,14 +39,14 @@ AnyRepair includes **684 comprehensive tests** covering all formats, damage patt
 
 ## Test Statistics
 
-- **Total Tests**: 684 tests
+- **Total Tests**: 689 tests
 - **Pass Rate**: 100%
-- **Test Files**: 14
+- **Test Files**: 15 integration suites (+ unit tests in `src/`)
 - **Coverage**: All 18 formats (10 text + 8 binary media) and major features; formal invariant suite covers idempotency, identity-on-valid, panic freedom, and convergence
 
 ## Test Suite Breakdown
 
-### 1. Unit Tests (290 tests)
+### 1. Unit Tests (292 tests)
 **Location**: `src/lib.rs` and format-specific modules
 
 **Coverage**:
@@ -127,7 +128,7 @@ AnyRepair includes **684 comprehensive tests** covering all formats, damage patt
 
 ### Total Coverage
 ```
-Unit Tests:              273 ✅
+Unit Tests:              292 ✅
 Binary (CLI handlers):    20 ✅
 Damage Scenarios:         18 ✅
 Complex Damage:           18 ✅
@@ -144,12 +145,13 @@ Corpus:                  17 ✅
 Binary Integration:      33 ✅
 Binary Comprehensive:    74 ✅
 Formal Invariants:       14 ✅
+Proof pipeline:           3 ✅
 ─────────────────────────────
-TOTAL:                   684 ✅
+TOTAL:                   689 ✅
 ```
 
 ### Pass Rate
-- **Overall**: 100% (684/684 passing)
+- **Overall**: 100% (689/689 passing)
 - **All Formats**: 10/10 covered (JSON, YAML, Markdown, XML, TOML, CSV, INI, Diff, Properties, Env)
 - **All Features**: Streaming, MCP integration, format auto-detection, validation, key-value repair
 

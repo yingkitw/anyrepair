@@ -10,7 +10,7 @@ A Rust crate for repairing malformed structured data across **10 text formats** 
 
 ```toml
 [dependencies]
-anyrepair = "0.2.13"
+anyrepair = "0.2.14"
 ```
 
 ### Basic Usage
@@ -87,20 +87,25 @@ docker run --rm -i anyrepair anyrepair-mcp
 
 ## What's New
 
+### v0.2.14
+
+- **formalmethods proofs** — Kani removed; `tests/proof_pipeline.rs` + `proof_*` harnesses (`formalmethods` 0.2.2)
+- **MCP** — 16 MiB `content` cap; **689 tests**
+
 ### v0.2.13
 
 - **WebP repair** — RIFF container fixes: corrupted `RIFF`/`WEBP` tags, RIFF size field, chunk-size clamping (`WebpRepairer`)
 - **FLAC repair** — `fLaC` signature case repair, truncated metadata-block length clamping (`FlacRepairer`)
 - **Binary format detection** — magic-bytes auto-detection now covers 8 media formats
 - **API**: `BINARY_FORMATS` gains `webp` + `flac`; `WebpRepairer`/`FlacRepairer` re-exported
-- **684 tests**, all passing
+- **689 tests**, all passing
 
 ### Formal validation (2026-12-01)
 
-Machine-checked invariants (`tests/formal_invariants.rs`, `src/proofs.rs`) — see SPEC.md
+Machine-checked invariants (`tests/formal_invariants.rs`, `tests/proof_pipeline.rs`, `proof::*` in library tests via `formalmethods::proof`; no Kani) — see SPEC.md
 "Formal validation" for the full contract:
 - **Found and fixed 8 real bugs**, including two divergent (unbounded-growth) repairs: XML closer-rewriting and CSV header rows that grew on every pass
-- Methods: bounded exhaustive verification, single-fault/single-deletion completeness, proptest laws, Kani bounded model checking (`cargo kani`), formalmethods finite-domain proofs (`proof::verify`), Miri UB checks, overflow-checked release run
+- Methods: bounded exhaustive verification, single-fault/single-deletion completeness, proptest laws, formalmethods finite-domain proofs (`proof::verify`), Miri UB checks, overflow-checked release run
 
 ### v0.2.10–v0.2.12
 
@@ -160,7 +165,7 @@ Structured data from LLMs, APIs, or manual editing is often malformed. AnyRepair
 - Streaming for large files
 - Binary media repair (PNG, JPEG, WebP, WAV, MP3, FLAC, MP4, MOV)
 - Python-compatible JSON API
-- 684 tests (`cargo test`), including a formal-invariants suite (`cargo kani` proofs for detection soundness, panic freedom, and repair idempotency)
+- 689 tests (`cargo test`), including formal-invariants and `formalmethods` proof harnesses
 
 ## Dependencies
 
@@ -312,13 +317,12 @@ cargo build --profile dist   # distribution profile in Cargo.toml
 ## Testing
 
 ```bash
-cargo test          # all suites, including the formal-invariants checks
-cargo kani          # bounded model-checking proofs (src/proofs.rs; `cargo install kani-verifier` once)
+cargo test          # all suites, including formal-invariants + proof_pipeline
 ```
 
 | Suite | Tests |
 |-------|------:|
-| Library / modules | 273 |
+| Library / modules | 292 |
 | Binary (CLI handlers) | 20 |
 | CLI | 15 |
 | Integration | 21 |
@@ -327,12 +331,13 @@ cargo kani          # bounded model-checking proofs (src/proofs.rs; `cargo insta
 | Diff | 35 |
 | Fuzz (proptest) | 34 |
 | Formal invariants | 14 |
+| Proof pipeline (`formalmethods`) | 3 |
 | Streaming | 26 |
 | Properties/env | 25 |
 | Golden master | 26 |
 | Corpus | 17 |
 | Damage + complex damage + complex streaming | 54 |
-| **Total** | **684** |
+| **Total** | **689** |
 
 See [TEST_SUMMARY.md](docs/TEST_SUMMARY.md) for more detail.
 

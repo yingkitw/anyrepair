@@ -1,5 +1,7 @@
 //! Key-value format repair module (INI, .env, .properties)
 
+use std::borrow::Cow;
+
 use crate::error::Result;
 use crate::traits::{Repair, RepairStrategy, Validator};
 use std::collections::HashSet;
@@ -11,7 +13,7 @@ impl RepairStrategy for FixMissingEqualsStrategy {
         "FixMissingEquals"
     }
 
-    fn apply(&self, content: &str) -> Result<String> {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
         let mut result = Vec::new();
         for line in content.lines() {
             let trimmed = line.trim();
@@ -32,7 +34,7 @@ impl RepairStrategy for FixMissingEqualsStrategy {
                 result.push(line.to_string());
             }
         }
-        Ok(result.join("\n"))
+        Ok(Cow::Owned(result.join("\n")))
     }
 
     fn priority(&self) -> u8 {
@@ -47,7 +49,7 @@ impl RepairStrategy for FixWhitespaceAroundEqualsStrategy {
         "FixWhitespaceAroundEquals"
     }
 
-    fn apply(&self, content: &str) -> Result<String> {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
         let mut result = Vec::new();
         for line in content.lines() {
             let trimmed = line.trim();
@@ -63,7 +65,7 @@ impl RepairStrategy for FixWhitespaceAroundEqualsStrategy {
                 result.push(line.to_string());
             }
         }
-        Ok(result.join("\n"))
+        Ok(Cow::Owned(result.join("\n")))
     }
 
     fn priority(&self) -> u8 {
@@ -80,7 +82,7 @@ impl RepairStrategy for FixEmptyKeysStrategy {
         "FixEmptyKeys"
     }
 
-    fn apply(&self, content: &str) -> Result<String> {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
         let mut result = Vec::new();
         for (i, line) in content.lines().enumerate() {
             let trimmed = line.trim();
@@ -95,7 +97,7 @@ impl RepairStrategy for FixEmptyKeysStrategy {
                 result.push(line.to_string());
             }
         }
-        Ok(result.join("\n"))
+        Ok(Cow::Owned(result.join("\n")))
     }
 
     fn priority(&self) -> u8 {
@@ -110,7 +112,7 @@ impl RepairStrategy for FixMalformedCommentsStrategy {
         "FixMalformedComments"
     }
 
-    fn apply(&self, content: &str) -> Result<String> {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
         let mut result = Vec::new();
         for line in content.lines() {
             let trimmed = line.trim();
@@ -130,7 +132,7 @@ impl RepairStrategy for FixMalformedCommentsStrategy {
                 result.push(line.to_string());
             }
         }
-        Ok(result.join("\n"))
+        Ok(Cow::Owned(result.join("\n")))
     }
 
     fn priority(&self) -> u8 {
@@ -145,7 +147,7 @@ impl RepairStrategy for FixQuotedValuesStrategy {
         "FixQuotedValues"
     }
 
-    fn apply(&self, content: &str) -> Result<String> {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
         let mut result = Vec::new();
         for line in content.lines() {
             let trimmed = line.trim();
@@ -178,7 +180,7 @@ impl RepairStrategy for FixQuotedValuesStrategy {
                 result.push(line.to_string());
             }
         }
-        Ok(result.join("\n"))
+        Ok(Cow::Owned(result.join("\n")))
     }
 
     fn priority(&self) -> u8 {
@@ -191,7 +193,7 @@ impl RepairStrategy for FixQuotedValuesStrategy {
 struct FixMalformedSectionsStrategy;
 
 impl RepairStrategy for FixMalformedSectionsStrategy {
-    fn apply(&self, content: &str) -> Result<String> {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
         let mut result = Vec::new();
         for line in content.lines() {
             let trimmed = line.trim();
@@ -206,7 +208,7 @@ impl RepairStrategy for FixMalformedSectionsStrategy {
                 result.push(line.to_string());
             }
         }
-        Ok(result.join("\n"))
+        Ok(Cow::Owned(result.join("\n")))
     }
 
     fn priority(&self) -> u8 {
@@ -221,7 +223,7 @@ impl RepairStrategy for FixMalformedSectionsStrategy {
 struct FixMalformedKeysStrategy;
 
 impl RepairStrategy for FixMalformedKeysStrategy {
-    fn apply(&self, content: &str) -> Result<String> {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
         let mut result = Vec::new();
         for line in content.lines() {
             let trimmed = line.trim();
@@ -240,7 +242,7 @@ impl RepairStrategy for FixMalformedKeysStrategy {
                 result.push(line.to_string());
             }
         }
-        Ok(result.join("\n"))
+        Ok(Cow::Owned(result.join("\n")))
     }
 
     fn priority(&self) -> u8 {
@@ -255,7 +257,7 @@ impl RepairStrategy for FixMalformedKeysStrategy {
 struct RemoveDuplicateSectionsStrategy;
 
 impl RepairStrategy for RemoveDuplicateSectionsStrategy {
-    fn apply(&self, content: &str) -> Result<String> {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
         let mut seen = HashSet::new();
         let mut result = Vec::new();
         for line in content.lines() {
@@ -269,7 +271,7 @@ impl RepairStrategy for RemoveDuplicateSectionsStrategy {
             }
             result.push(line);
         }
-        Ok(result.join("\n"))
+        Ok(Cow::Owned(result.join("\n")))
     }
 
     fn priority(&self) -> u8 {
@@ -284,18 +286,18 @@ impl RepairStrategy for RemoveDuplicateSectionsStrategy {
 struct AddDefaultSectionStrategy;
 
 impl RepairStrategy for AddDefaultSectionStrategy {
-    fn apply(&self, content: &str) -> Result<String> {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
         let lines: Vec<&str> = content.lines().collect();
         if lines.is_empty() {
-            return Ok(content.to_string());
+            return Ok(Cow::Borrowed(content));
         }
         let first = lines[0].trim();
         if first.contains('=') && !first.starts_with('[') {
             let mut result = vec!["[default]".to_string()];
             result.extend(lines.iter().map(|s| s.to_string()));
-            Ok(result.join("\n"))
+            Ok(Cow::Owned(result.join("\n")))
         } else {
-            Ok(content.to_string())
+            Ok(Cow::Borrowed(content))
         }
     }
 

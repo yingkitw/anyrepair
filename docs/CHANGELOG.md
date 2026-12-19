@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.15] - 2026-12-04
+
+### Added
+- **Format-fidelity suite** (`tests/format_fidelity.rs`, 11 tests) — every claimed format must repair its canonical damage to validator-valid output in one pass
+- **TOML multi-line repair** — strategies now run per line (were whole-content no-ops on real documents); bare-key quoting (`FixBareKeysStrategy`), truncated table headers (`[server` → `[server]`), quote-aware trailing array comma removal; validator rejects `[`-lines without `]`
+- **XML closer ladder** — typo'd closers rewritten in place (`</childn>` → `</child>`), missing closers inserted at the correct position, orphan closers dropped (was: blind append after `</root>` → invalid output)
+- **CSV repair** — unterminated quotes closed at EOL (`FixRaggedRowsStrategy` aligns rows to header column count); header detection no longer prepends synthetic headers to plain-text headers
+- **Markdown unclosed code fences** are now closed; `FixBoldItalic` balance-appends ordered before fence closing
+
+- **YAML bare-key + trailing-list colon** — `list\n- a` → `list:\n- a` (the sequence becomes the mapping value); 7 YAML regression tests (`src/yaml.rs` tests module)
+
+### Fixed
+- **JSON `add_missing_quotes`** — pre-colon whitespace no longer leaks inside quoted keys (`{ key : 1}` → `{"key": 1}`, was `{"key ": 1}`)
+- **`replace_word_any` \b semantics** — word boundaries now Unicode-aware (`caféTrue` is no longer mangled); `is_word_char_byte` removed
+- **YAML corruption fixes** — comments no longer colon-injected (`# note text` stayed `#: note text`), list items no longer colon-injected (`- a b` stayed `- a: b`), `- name: api` list items no longer double-dashed (`- - name: api`), document separators `---` no longer rewritten as list items (`- --`), `FixListFormattingStrategy` no longer flattens all list items to column 0
+- **YAML convergence** — `FixIndentationStrategy` indent stack now pops on dedent (was monotonic +2 growth → every repair pass re-indented deeper, non-convergent; caught by the formal-invariants suite); `AdvancedIndentationStrategy` deleted as a redundant second indentation model
+
+
+
+### Changed
+- **`RepairStrategy::apply` signature** (public `traits` module): now returns `Result<Cow<'a, str>>` — `Cow::Borrowed(content)` when a strategy makes no change (zero allocation), `Cow::Owned` otherwise. `GenericRepairer` reassigns only on change. Trait-level no-op copies eliminated; RSS parity on large inputs (remaining copies are helper-internal ~50MB memcpy ≈ 5ms — helper-level `Cow` deliberately parked, see MEMORY.md)
+- **`StripTrailingContentStrategy`** rewritten to byte-span scanning (no `Vec<char>`): 5.5MB damaged JSON peak RSS 54.1MB → 29.7MB (−45%), wall parity under noise (quiet-host back-to-back: ~0.30s both)
+- **714 tests** (was 689); clippy 0 warnings
+
 ## [0.2.14] - 2025-12-04
 
 ### Added
@@ -360,6 +384,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Basic CLI interface
 - Comprehensive test suite
 
+[0.2.15]: https://github.com/yingkitw/anyrepair/compare/v0.2.14...v0.2.15
 [0.2.14]: https://github.com/yingkitw/anyrepair/compare/v0.2.13...v0.2.14
 [0.2.13]: https://github.com/yingkitw/anyrepair/compare/v0.2.12...v0.2.13
 [0.2.12]: https://github.com/yingkitw/anyrepair/compare/v0.2.11...v0.2.12

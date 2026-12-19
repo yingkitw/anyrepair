@@ -36,9 +36,9 @@ pub fn replace_word_any<F: Fn(&str) -> String>(
             i += utf8_char_len(b).min(bytes.len() - i);
             continue;
         }
-        let boundary_before = i == 0 || !is_word_char_byte(bytes[i - 1]);
+        let boundary_before = i == 0 || !prev_char_is_word(content, i);
         if boundary_before
-            && let Some((w_idx, end)) = match_word_bytes(bytes, i, words) {
+            && let Some((w_idx, end)) = match_word_bytes(content, bytes, i, words) {
                 out.push_str(&content[span..i]);
                 out.push_str(&map(words[w_idx]));
                 i = end;
@@ -49,12 +49,6 @@ pub fn replace_word_any<F: Fn(&str) -> String>(
     }
     out.push_str(&content[span..]);
     out
-}
-
-/// Byte-level word character check (ASCII only).
-#[inline]
-fn is_word_char_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
 }
 
 /// Unicode word char semantics on bytes: if the char starting at byte `i` is
@@ -125,7 +119,12 @@ pub(crate) fn utf8_char_len(b: u8) -> usize {
 
 /// If an ASCII word from `words` starts at byte `i` and is followed by a word
 /// boundary, return `(word_index, end_byte)`.
-fn match_word_bytes(bytes: &[u8], i: usize, words: &[&str]) -> Option<(usize, usize)> {
+fn match_word_bytes(
+    content: &str,
+    bytes: &[u8],
+    i: usize,
+    words: &[&str],
+) -> Option<(usize, usize)> {
     let n = bytes.len();
     let b = bytes[i];
     for (idx, w) in words.iter().enumerate() {
@@ -133,7 +132,11 @@ fn match_word_bytes(bytes: &[u8], i: usize, words: &[&str]) -> Option<(usize, us
         let len = wb.len();
         if wb[0] == b && i + len <= n && &bytes[i..i + len] == wb {
             let after = i + len;
-            let boundary_after = after == n || !is_word_char_byte(bytes[after]);
+            // `\b` semantics: the char AFTER the word must also be a
+            // non-word char — and under Unicode `\w`, letters like `é`
+            // count as word chars (byte 0xA9 alone must not fake a boundary).
+            let boundary_after =
+                after == n || word_char_len_at(content, bytes, after).is_none();
             if boundary_after {
                 return Some((idx, after));
             }
@@ -238,14 +241,35 @@ mod tests {
     }
 
     #[test]
-    fn test_replace_word_any_non_ascii_adjacent_no_space() {
-        // Target word immediately after a multi-byte char with no space.
-        // The word boundary check uses is_word_char_byte on the byte
-        // before the match. A non-ASCII byte (>= 0x80) is not a word char,
-        // so the boundary is valid.
+    fn test_replace_word_any_unicode_word_char_blocks_boundary() {
+        // `\b` semantics under Unicode `\w`: `é` IS a word char, so there is
+        // NO boundary between `é` and the target word — "cafétrue" must pass
+        // through unchanged (a continuation byte like 0xA9 must not fake a
+        // boundary). Divergence from the byte-level check is deliberate and
+        // matches the `\b` contract documented on `replace_word_any`.
         let input = "cafétrue";
         let result = replace_word_any(input, &["true"], |_| "false".to_string());
-        assert_eq!(result, "caféfalse");
+        assert_eq!(result, "cafétrue");
+
+        // Same on the trailing side: a word glued to a Unicode letter is not
+        // terminated by a boundary either.
+        let input2 = "Truecafé";
+        let result2 = replace_word_any(input2, &["True"], |_| "true".to_string());
+        assert_eq!(result2, "Truecafé");
+
+        // A real boundary (space) still fires, and `é` elsewhere is untouched.
+        let input3 = "café true";
+        let result3 = replace_word_any(input3, &["true"], |_| "false".to_string());
+        assert_eq!(result3, "café false");
+    }
+
+    #[test]
+    fn test_replace_word_any_non_ascii_adjacent_no_space() {
+        // Unicode punctuation/symbols (non-word under \w) keep the boundary
+        // valid even with no space: `€` is not a letter, so `€true` matches.
+        let input = "€true";
+        let result = replace_word_any(input, &["true"], |_| "false".to_string());
+        assert_eq!(result, "€false");
     }
 
     #[test]

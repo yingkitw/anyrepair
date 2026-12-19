@@ -1,5 +1,7 @@
 //! CSV repair module
 
+use std::borrow::Cow;
+
 use crate::error::Result;
 use crate::traits::{Repair, RepairStrategy, Validator};
 
@@ -127,6 +129,7 @@ impl CsvRepairer {
             Box::new(FixExtraCommasStrategy),
             Box::new(FixMissingCommasStrategy),
             Box::new(AddHeadersStrategy),
+            Box::new(FixRaggedRowsStrategy),
         ];
 
         let validator: Box<dyn Validator> = Box::new(CsvValidator);
@@ -296,8 +299,8 @@ fn format_csv_line(fields: &[String]) -> String {
 struct FixUnquotedStringsStrategy;
 
 impl RepairStrategy for FixUnquotedStringsStrategy {
-    fn apply(&self, content: &str) -> Result<String> {
-        Ok(fix_unquoted_strings(content))
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
+        Ok(Cow::Owned(fix_unquoted_strings(content)))
     }
 
     fn priority(&self) -> u8 {
@@ -309,12 +312,29 @@ impl RepairStrategy for FixUnquotedStringsStrategy {
     }
 }
 
+/// Close a double-quoted field that hits end-of-line without its closing
+/// quote (`Alice,30,"NYC` → `Alice,30,"NYC"`). `parse_csv_fields` only
+/// errors on an unterminated quote, so that is exactly what gets closed.
+fn close_unterminated_quotes(content: &str) -> String {
+    let mut out = String::with_capacity(content.len() + 8);
+    for (i, line) in content.lines().enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        out.push_str(line);
+        if parse_csv_fields(line).is_err() {
+            out.push('"');
+        }
+    }
+    out
+}
+
 /// Strategy to fix malformed quotes
 struct FixMalformedQuotesStrategy;
 
 impl RepairStrategy for FixMalformedQuotesStrategy {
-    fn apply(&self, content: &str) -> Result<String> {
-        Ok(fix_malformed_quotes(content))
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
+        Ok(Cow::Owned(close_unterminated_quotes(&fix_malformed_quotes(content))))
     }
 
     fn priority(&self) -> u8 {
@@ -330,7 +350,7 @@ impl RepairStrategy for FixMalformedQuotesStrategy {
 struct FixMissingQuotesStrategy;
 
 impl RepairStrategy for FixMissingQuotesStrategy {
-    fn apply(&self, content: &str) -> Result<String> {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
         let mut out = Vec::new();
         for line in content.lines() {
             let trimmed = line.trim();
@@ -355,7 +375,7 @@ impl RepairStrategy for FixMissingQuotesStrategy {
                 }
             }
         }
-        Ok(out.join("\n"))
+        Ok(Cow::Owned(out.join("\n")))
     }
 
     fn priority(&self) -> u8 {
@@ -371,8 +391,8 @@ impl RepairStrategy for FixMissingQuotesStrategy {
 struct FixExtraCommasStrategy;
 
 impl RepairStrategy for FixExtraCommasStrategy {
-    fn apply(&self, content: &str) -> Result<String> {
-        Ok(fix_extra_commas(content))
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
+        Ok(Cow::Owned(fix_extra_commas(content)))
     }
 
     fn priority(&self) -> u8 {
@@ -388,7 +408,7 @@ impl RepairStrategy for FixExtraCommasStrategy {
 struct FixMissingCommasStrategy;
 
 impl RepairStrategy for FixMissingCommasStrategy {
-    fn apply(&self, content: &str) -> Result<String> {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
         let mut out = Vec::new();
         for line in content.lines() {
             let trimmed = line.trim();
@@ -408,7 +428,7 @@ impl RepairStrategy for FixMissingCommasStrategy {
                 out.push(trimmed.to_string());
             }
         }
-        Ok(out.join("\n"))
+        Ok(Cow::Owned(out.join("\n")))
     }
 
     fn priority(&self) -> u8 {
@@ -424,18 +444,18 @@ impl RepairStrategy for FixMissingCommasStrategy {
 struct AddHeadersStrategy;
 
 impl RepairStrategy for AddHeadersStrategy {
-    fn apply(&self, content: &str) -> Result<String> {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
         let lines: Vec<&str> = content.lines().collect();
         if lines.is_empty() {
-            return Ok(content.to_string());
+            return Ok(Cow::Borrowed(content));
         }
 
         let first_line = lines[0].trim();
 
-        // Check if first line looks like data (contains numbers or unquoted strings)
-        if first_line.chars().any(|c| c.is_ascii_digit())
-            || (!first_line.contains('"') && first_line.contains(','))
-        {
+        // Only when the first line looks like DATA (contains digits) — a
+        // plain comma-separated header (`name,age,city`) has no digits and
+        // must not get a synthetic header prepended.
+        if first_line.chars().any(|c| c.is_ascii_digit()) {
             let column_count = first_line.matches(',').count() + 1;
             let headers: Vec<String> = (1..=column_count)
                 .map(|i| format!("column_{}", i))
@@ -445,14 +465,14 @@ impl RepairStrategy for AddHeadersStrategy {
             // Idempotency: the generated header contains digits ("column_1"),
             // so without this check the strategy would re-add it forever.
             if first_line == header_line {
-                return Ok(content.to_string());
+                return Ok(Cow::Borrowed(content));
             }
 
             let mut result = vec![header_line];
             result.extend(lines.iter().map(|s| s.to_string()));
-            Ok(result.join("\n"))
+            Ok(Cow::Owned(result.join("\n")))
         } else {
-            Ok(content.to_string())
+            Ok(Cow::Borrowed(content))
         }
     }
 
@@ -462,5 +482,56 @@ impl RepairStrategy for AddHeadersStrategy {
 
     fn name(&self) -> &str {
         "AddHeadersStrategy"
+    }
+}
+
+/// Align every data row's field count with the header row: truncate extra
+/// trailing fields, pad short rows with empty fields. The line-based CSV
+/// model (and validator) requires equal field counts on every row.
+struct FixRaggedRowsStrategy;
+
+impl RepairStrategy for FixRaggedRowsStrategy {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
+        let lines: Vec<&str> = content.lines().collect();
+        // Column count comes from the first parseable line (the header —
+        // AddHeadersStrategy at priority 1 has run by now).
+        let Some(columns) = lines
+            .first()
+            .and_then(|l| parse_csv_fields(l.trim()).ok())
+            .map(|f| f.len())
+            .filter(|&n| n > 0)
+        else {
+            return Ok(Cow::Borrowed(content));
+        };
+        let mut out = Vec::with_capacity(lines.len());
+        for line in lines {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                out.push(line.to_string());
+                continue;
+            }
+            match parse_csv_fields(trimmed) {
+                Ok(mut fields) => {
+                    if fields.len() > columns {
+                        fields.truncate(columns);
+                    } else if fields.len() < columns {
+                        fields.resize(columns, String::new());
+                    }
+                    out.push(format_csv_line(&fields));
+                }
+                // Unparseable line: the quote strategies (priority 4/5)
+                // already ran; leave it for the validator to flag.
+                Err(_) => out.push(trimmed.to_string()),
+            }
+        }
+        Ok(Cow::Owned(out.join("\n")))
+    }
+
+    fn priority(&self) -> u8 {
+        0
+    }
+
+    fn name(&self) -> &str {
+        "FixRaggedRowsStrategy"
     }
 }

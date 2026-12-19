@@ -3,6 +3,8 @@
 //! Provides comprehensive JSON repair functionality with multiple strategies
 //! for fixing common JSON issues from LLM outputs.
 
+use std::borrow::Cow;
+
 use crate::error::Result;
 use crate::json_util::{is_valid_json, validate_json_errors};
 use crate::pattern::{replace_single_quotes, replace_smart_quotes, replace_word_any};
@@ -73,6 +75,10 @@ fn fix_trailing_commas(content: &str) -> String {
     // Convergent: stripping one comma can expose another (",,}" → ",}"),
     // so iterate until stable. Each iteration strictly shortens the input,
     // so this terminates after at most content.len() iterations.
+    // Fast path: no comma → no trailing comma is possible; skip the copy.
+    if !content.contains(',') {
+        return content.to_string();
+    }
     let mut current = content.to_string();
     loop {
         let bytes = current.as_bytes();
@@ -116,15 +122,18 @@ fn add_missing_quotes(content: &str) -> String {
     let mut i = 0;
     let mut span = 0;
     while i < n {
-        if let Some((g1_start, g1_end, key_start, key_end)) =
+        if let Some((g1_start, g1_end, key_start, key_end, colon)) =
             match_missing_quotes(content, bytes, i)
         {
             out.push_str(&content[span..g1_start]);
             out.push_str(&content[g1_start..g1_end]);
             out.push('"');
+            // Only the word chars get quoted: the `\s*` between key and colon
+            // is consumed by the regex and must not leak inside the quotes
+            // (`"key "` would silently corrupt the key name).
             out.push_str(&content[key_start..key_end]);
             out.push_str("\":");
-            i = key_end + 1;
+            i = colon + 1;
             span = i;
             continue;
         }
@@ -140,15 +149,16 @@ fn add_missing_quotes(content: &str) -> String {
 }
 
 /// Try to match `(^|\s|,|\{)\s*(\w+)\s*:` starting at byte `i`.
-/// Returns `(group1_start, group1_end, key_start, key_end)` where `key_end`
-/// is the index of the `:`; the caller emits the `:` itself.
-fn match_missing_quotes(content: &str, bytes: &[u8], i: usize) -> Option<(usize, usize, usize, usize)> {
+/// Returns `(group1_start, group1_end, key_start, key_end, colon)` where
+/// `key_end` is the end of the `\w+` run (word chars only) and `colon` is
+/// the `:` byte index; the caller emits the `:` itself.
+fn match_missing_quotes(content: &str, bytes: &[u8], i: usize) -> Option<(usize, usize, usize, usize, usize)> {
     // Alternation `(^|\s|,|\{)` is tried in order: `^` first (only at i==0),
     // then a single whitespace/comma/brace char consumed as group1.
     if i == 0
-        && let Some((key_start, key_end)) = match_key_rest(content, bytes, i)
+        && let Some((key_start, key_end, colon)) = match_key_rest(content, bytes, i)
     {
-        return Some((0, 0, key_start, key_end));
+        return Some((0, 0, key_start, key_end, colon));
     }
     let b = bytes[i];
     let group1_len = if b == b',' || b == b'{' || b.is_ascii_whitespace() {
@@ -164,15 +174,17 @@ fn match_missing_quotes(content: &str, bytes: &[u8], i: usize) -> Option<(usize,
         0
     };
     if group1_len > 0
-        && let Some((key_start, key_end)) = match_key_rest(content, bytes, i + group1_len)
+        && let Some((key_start, key_end, colon)) = match_key_rest(content, bytes, i + group1_len)
     {
-        return Some((i, i + group1_len, key_start, key_end));
+        return Some((i, i + group1_len, key_start, key_end, colon));
     }
     None
 }
 
-/// Match `\s*(\w+)\s*:` starting at byte `start`. Returns `(key_start, colon_index)`.
-fn match_key_rest(content: &str, bytes: &[u8], start: usize) -> Option<(usize, usize)> {
+/// Match `\s*(\w+)\s*:` starting at byte `start`. Returns
+/// `(key_start, key_end, colon)`: `key_end` is the end of the `\w+` run
+/// (word chars only), `colon` is the `:` byte index.
+fn match_key_rest(content: &str, bytes: &[u8], start: usize) -> Option<(usize, usize, usize)> {
     use crate::pattern::{skip_whitespace_bytes, word_char_len_at};
 
     let n = bytes.len();
@@ -187,9 +199,10 @@ fn match_key_rest(content: &str, bytes: &[u8], start: usize) -> Option<(usize, u
     if j == key_start {
         return None;
     }
+    let key_end = j;
     j = skip_whitespace_bytes(content, bytes, j);
     if j < n && bytes[j] == b':' {
-        Some((key_start, j))
+        Some((key_start, key_end, j))
     } else {
         None
     }
@@ -383,34 +396,49 @@ fn fix_scientific(content: &str) -> String {
 
 /// After a closing `}` or `]`, decide whether the remaining content is
 /// trailing prose (returns `true` → strip) or more structured data (`false`).
-fn closing_bracket_ends_json(chars: &[char], after: usize) -> bool {
-    let mut j = after;
+/// `after` is the byte index just past the closing bracket (a char boundary).
+fn closing_bracket_ends_json(content: &str, after: usize) -> bool {
+    let rest = &content[after..];
+    let mut idx = 0usize;
     let mut crossed_newline = false;
-    while j < chars.len()
-        && (chars[j] == ' ' || chars[j] == '\n' || chars[j] == '\t' || chars[j] == '\r')
-    {
-        if chars[j] == '\n' {
-            crossed_newline = true;
+    let mut first: Option<char> = None;
+    // Same whitespace set as the original char-based scan: ' ', '\n', '\t', '\r'
+    // (deliberately NOT the full `is_whitespace()` — e.g. U+00A0 terminates
+    // the skip and is treated as prose).
+    for c in rest.chars() {
+        if c == ' ' || c == '\n' || c == '\t' || c == '\r' {
+            if c == '\n' {
+                crossed_newline = true;
+            }
+            idx += c.len_utf8();
+        } else {
+            first = Some(c);
+            break;
         }
-        j += 1;
     }
 
-    if j < chars.len() && (chars[j] == ',' || chars[j] == '{' || chars[j] == '[') {
-        false
-    } else if j >= chars.len() || (!chars[j].is_alphanumeric() && chars[j] != '"') {
-        true
-    } else if crossed_newline && chars[j].is_alphanumeric() {
+    let Some(c) = first else {
+        // Only whitespace to EOF: trailing prose.
+        return true;
+    };
+    if c == ',' || c == '{' || c == '[' {
+        return false;
+    }
+    if !c.is_alphanumeric() && c != '"' {
+        return true;
+    }
+    if crossed_newline && c.is_alphanumeric() {
         // After a newline, alphanumeric text could be trailing prose. But only
         // strip if the remaining content has no structural characters
         // ({, [, =, :) that indicate structured data (e.g. TOML).
-        let remaining = &chars[j..];
-        let has_structure = remaining
-            .iter()
-            .any(|&c| c == '{' || c == '[' || c == '=' || c == ':');
-        !has_structure
-    } else {
-        false
+        let bytes = &rest.as_bytes()[idx..];
+        let has_structure = bytes.contains(&b'{')
+            || bytes.contains(&b'[')
+            || bytes.contains(&b'=')
+            || bytes.contains(&b':');
+        return !has_structure;
     }
+    false
 }
 
 // ============================================================================
@@ -425,75 +453,82 @@ impl RepairStrategy for StripTrailingContentStrategy {
         "StripTrailingContent"
     }
 
-    fn apply(&self, content: &str) -> Result<String> {
-        let mut result = String::new();
-        let mut brace_count = 0;
-        let mut bracket_count = 0;
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
+        // Byte-span scan: no `Vec<char>` materialization (the old version
+        // allocated 4 bytes per char) and no per-byte pushes - untouched
+        // runs are copied once as a span when the scan ends.
+        let bytes = content.as_bytes();
+        let n = bytes.len();
+        let mut result = String::with_capacity(content.len());
+        let mut brace_count: i64 = 0;
+        let mut bracket_count: i64 = 0;
         let mut in_string = false;
         let mut escape_next = false;
-        let mut found_json_end = false;
-        let chars: Vec<char> = content.chars().collect();
-        let len = chars.len();
+        let mut i = 0usize;
 
-        for i in 0..len {
-            let ch = chars[i];
-
-            if escape_next {
-                result.push(ch);
-                escape_next = false;
+        while i < n {
+            let b = bytes[i];
+            // Non-ASCII never matches a structural arm; keep it in the span.
+            if b >= 0x80 {
+                i += crate::pattern::utf8_char_len(b).min(n - i);
                 continue;
             }
-
-            match ch {
-                '\\' if in_string => {
-                    result.push(ch);
+            if escape_next {
+                // Consume the escaped byte (continuation bytes of a
+                // multi-byte char fall into the >= 0x80 arm above).
+                escape_next = false;
+                i += 1;
+                continue;
+            }
+            match b {
+                b'\\' if in_string => {
                     escape_next = true;
+                    i += 1;
                 }
-                '"' => {
-                    result.push(ch);
+                b'"' => {
                     in_string = !in_string;
+                    i += 1;
                 }
-                '{' if !in_string => {
-                    result.push(ch);
+                b'{' if !in_string => {
                     brace_count += 1;
+                    i += 1;
                 }
-                '}' if !in_string => {
-                    result.push(ch);
+                b'}' if !in_string => {
                     brace_count -= 1;
-                    if brace_count == 0 && bracket_count == 0 {
-                        found_json_end = closing_bracket_ends_json(&chars, i + 1);
-                        if found_json_end {
-                            // Everything after the end of the JSON document is
-                            // trailing content — including structural chars.
-                            // Continuing here previously produced unbalanced
-                            // output for degenerate inputs (non-idempotent).
-                            break;
-                        }
+                    if brace_count == 0
+                        && bracket_count == 0
+                        && closing_bracket_ends_json(content, i + 1)
+                    {
+                        // Everything after the end of the JSON document is
+                        // trailing content - including structural chars.
+                        // Continuing here previously produced unbalanced
+                        // output for degenerate inputs (non-idempotent).
+                        result.push_str(&content[..=i]);
+                        return Ok(Cow::Owned(result));
                     }
+                    i += 1;
                 }
-                '[' if !in_string => {
-                    result.push(ch);
+                b'[' if !in_string => {
                     bracket_count += 1;
+                    i += 1;
                 }
-                ']' if !in_string => {
-                    result.push(ch);
+                b']' if !in_string => {
                     bracket_count -= 1;
-                    if brace_count == 0 && bracket_count == 0 {
-                        found_json_end = closing_bracket_ends_json(&chars, i + 1);
-                        if found_json_end {
-                            break;
-                        }
+                    if brace_count == 0
+                        && bracket_count == 0
+                        && closing_bracket_ends_json(content, i + 1)
+                    {
+                        result.push_str(&content[..=i]);
+                        return Ok(Cow::Owned(result));
                     }
+                    i += 1;
                 }
-                _ => {
-                    if !found_json_end {
-                        result.push(ch);
-                    }
-                }
+                _ => i += 1,
             }
         }
-
-        Ok(result)
+        // No clean end found: the document is truncated; keep everything.
+        result.push_str(content);
+        Ok(Cow::Owned(result))
     }
 
     fn priority(&self) -> u8 {
@@ -509,8 +544,8 @@ impl RepairStrategy for FixTrailingCommasStrategy {
         "FixTrailingCommas"
     }
 
-    fn apply(&self, content: &str) -> Result<String> {
-        Ok(fix_trailing_commas(content))
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
+        Ok(Cow::Owned(fix_trailing_commas(content)))
     }
 
     fn priority(&self) -> u8 {
@@ -526,8 +561,8 @@ impl RepairStrategy for FixSingleQuotesStrategy {
         "FixSingleQuotes"
     }
 
-    fn apply(&self, content: &str) -> Result<String> {
-        Ok(replace_single_quotes(content))
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
+        Ok(Cow::Owned(replace_single_quotes(content)))
     }
 
     fn priority(&self) -> u8 {
@@ -543,8 +578,8 @@ impl RepairStrategy for AddMissingQuotesStrategy {
         "AddMissingQuotes"
     }
 
-    fn apply(&self, content: &str) -> Result<String> {
-        Ok(add_missing_quotes(content))
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
+        Ok(Cow::Owned(add_missing_quotes(content)))
     }
 
     fn priority(&self) -> u8 {
@@ -560,17 +595,17 @@ impl RepairStrategy for FixMalformedNumbersStrategy {
         "FixMalformedNumbers"
     }
 
-    fn apply(&self, content: &str) -> Result<String> {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
         // Fast path: all four sub-fixes only trigger on ASCII digits.
         if !content.bytes().any(|b| b.is_ascii_digit()) {
-            return Ok(content.to_string());
+            return Ok(Cow::Borrowed(content));
         }
         let mut result = content.to_string();
         result = fix_leading_zeros(&result);
         result = fix_trailing_dots(&result);
         result = fix_multiple_dots(&result);
         result = fix_scientific(&result);
-        Ok(result)
+        Ok(Cow::Owned(result))
     }
 
     fn priority(&self) -> u8 {
@@ -586,7 +621,7 @@ impl RepairStrategy for FixBooleanNullStrategy {
         "FixBooleanNull"
     }
 
-    fn apply(&self, content: &str) -> Result<String> {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
         let mut result = replace_word_any(content, BOOLEAN_WORDS, |w| {
             // All BOOLEAN_WORDS are true/false case variants; map by case.
             if w.eq_ignore_ascii_case("true") {
@@ -597,7 +632,7 @@ impl RepairStrategy for FixBooleanNullStrategy {
         });
         result = replace_word_any(&result, NULL_WORDS, |_| "null".to_string());
         result = replace_word_any(&result, UNDEFINED_WORDS, |_| "null".to_string());
-        Ok(result)
+        Ok(Cow::Owned(result))
     }
 
     fn priority(&self) -> u8 {
@@ -613,8 +648,8 @@ impl RepairStrategy for FixSmartQuotesStrategy {
         "FixSmartQuotes"
     }
 
-    fn apply(&self, content: &str) -> Result<String> {
-        Ok(replace_smart_quotes(content))
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
+        Ok(Cow::Owned(replace_smart_quotes(content)))
     }
 
     fn priority(&self) -> u8 {
@@ -630,15 +665,15 @@ impl RepairStrategy for FixBooleanVariantsStrategy {
         "FixBooleanVariants"
     }
 
-    fn apply(&self, content: &str) -> Result<String> {
-        Ok(replace_word_any(content, BOOLEAN_VARIANT_WORDS, |w| {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
+        Ok(Cow::Owned(replace_word_any(content, BOOLEAN_VARIANT_WORDS, |w| {
             // All BOOLEAN_VARIANT_WORDS are yes/no/on/off case variants.
             if w.eq_ignore_ascii_case("yes") || w.eq_ignore_ascii_case("on") {
                 "true".to_string()
             } else {
                 "false".to_string()
             }
-        }))
+        })))
     }
 
     fn priority(&self) -> u8 {
@@ -654,12 +689,12 @@ impl RepairStrategy for ExtractJsonFromProseStrategy {
         "ExtractJsonFromProse"
     }
 
-    fn apply(&self, content: &str) -> Result<String> {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
         let trimmed = content.trim();
 
         // If already starts with { or [, no extraction needed
         if trimmed.starts_with('{') || trimmed.starts_with('[') {
-            return Ok(trimmed.to_string());
+            return Ok(Cow::Owned(trimmed.to_string()));
         }
 
         // Only extract if there's actual prose text before the JSON block.
@@ -676,7 +711,7 @@ impl RepairStrategy for ExtractJsonFromProseStrategy {
                     .any(|word| word.chars().count() >= 3);
 
             if !has_prose {
-                return Ok(content.to_string());
+                return Ok(Cow::Borrowed(content));
             }
 
             let extracted = &trimmed[pos..];
@@ -710,13 +745,13 @@ impl RepairStrategy for ExtractJsonFromProseStrategy {
             // Only extract if we found a balanced JSON structure.
             // If braces don't balance, this is a JSON fragment (e.g. from streaming), not prose+JSON.
             if end_pos > 0 {
-                return Ok(extracted[..end_pos].to_string());
+                return Ok(Cow::Owned(extracted[..end_pos].to_string()));
             }
 
-            return Ok(content.to_string());
+            return Ok(Cow::Borrowed(content));
         }
 
-        Ok(content.to_string())
+        Ok(Cow::Borrowed(content))
     }
 
     fn priority(&self) -> u8 {
@@ -732,11 +767,11 @@ impl RepairStrategy for AddMissingBracesStrategy {
         "AddMissingBraces"
     }
 
-    fn apply(&self, content: &str) -> Result<String> {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
         let trimmed = content.trim();
 
         if trimmed.is_empty() {
-            return Ok("{}".to_string());
+            return Ok(Cow::Owned("{}".to_string()));
         }
 
         let mut result = trimmed.to_string();
@@ -765,7 +800,7 @@ impl RepairStrategy for AddMissingBracesStrategy {
             result = format!("{{{}}}", result);
         }
 
-        Ok(result)
+        Ok(Cow::Owned(result))
     }
 
     fn priority(&self) -> u8 {
@@ -785,14 +820,14 @@ impl RepairStrategy for FixAgenticAiResponseStrategy {
         "FixAgenticAiResponse"
     }
 
-    fn apply(&self, content: &str) -> Result<String> {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
         let mut result = content.to_string();
 
         result = replace_word_any(&result, UNDEFINED_WORDS, |_| "null".to_string());
         result = fix_trailing_commas(&result);
         result = replace_single_quotes(&result);
 
-        Ok(result)
+        Ok(Cow::Owned(result))
     }
 
     fn priority(&self) -> u8 {
@@ -808,11 +843,11 @@ impl RepairStrategy for StripJsCommentsStrategy {
         "StripJsComments"
     }
 
-    fn apply(&self, content: &str) -> Result<String> {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
         if !content.contains("//") && !content.contains("/*") {
-            return Ok(content.to_string());
+            return Ok(Cow::Borrowed(content));
         }
-        let mut result = String::new();
+        let mut result = String::with_capacity(content.len());
         let mut in_string = false;
         let mut escaped = false;
         let mut chars = content.chars().peekable();
@@ -864,7 +899,7 @@ impl RepairStrategy for StripJsCommentsStrategy {
             }
         }
 
-        Ok(result)
+        Ok(Cow::Owned(result))
     }
 
     fn priority(&self) -> u8 {
@@ -963,6 +998,80 @@ impl Repair for JsonRepairer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // --- StripTrailingContentStrategy (byte-span rewrite regression guards) ---
+
+    fn strip(content: &str) -> String {
+        StripTrailingContentStrategy.apply(content).unwrap().into_owned()
+    }
+
+    #[test]
+    fn test_strip_trailing_content_cases() {
+        // Prose on a NEWLINE after a closed document is stripped (when it
+        // carries no structural chars).
+        assert_eq!(strip("{\"a\":1}\nextra prose here"), "{\"a\":1}");
+        // Same-line prose is KEPT (the strip decision requires a newline —
+        // long-standing behavior, preserved by the byte rewrite).
+        assert_eq!(strip("{\"a\":1} extra prose here"), "{\"a\":1} extra prose here");
+        // Trailing whitespace only.
+        assert_eq!(strip("{\"a\":1} \t\n"), "{\"a\":1}");
+        // A second document keeps the scanner going: nothing is stripped.
+        assert_eq!(strip("{} {}"), "{} {}");
+        // Structural chars after a newline survive (looks like more data).
+        assert_eq!(strip("{}\nx = 1"), "{}\nx = 1");
+    }
+
+    #[test]
+    fn test_strip_trailing_content_string_awareness() {
+        // Brackets inside strings must not count; escaped quote must not
+        // terminate the string; Unicode stays byte-identical.
+        assert_eq!(
+            strip("{\"a\":\"}\\\" []\"}\ntrailing prose"),
+            "{\"a\":\"}\\\" []\"}"
+        );
+        assert_eq!(
+            strip("{\"k\":\"日本語\"}\nプロローグです"),
+            "{\"k\":\"日本語\"}"
+        );
+        // Unterminated string: no clean end, document kept whole.
+        assert_eq!(strip("{\"a\":\"unclosed"), "{\"a\":\"unclosed");
+    }
+
+    #[test]
+    fn test_strip_trailing_content_stray_closers() {
+        // Stray closers drive the counts negative (i64, no underflow panic);
+        // the document is kept unchanged.
+        assert_eq!(strip("}"), "}");
+        assert_eq!(strip("x]"), "x]");
+    }
+
+    #[test]
+    fn test_strip_trailing_content_truncated_kept() {
+        // Truncated document (no closing brace): nothing is stripped and
+        // every byte is preserved.
+        let truncated = "{\"a\":[1,2,{\"b\":\"three\"}";
+        assert_eq!(strip(truncated), truncated);
+    }
+
+    #[test]
+    fn test_strip_trailing_content_idempotent() {
+        let once = strip("{\"a\":1, } note: this was fixed elsewhere");
+        assert_eq!(strip(&once), once);
+    }
+
+    #[test]
+    fn test_add_missing_quotes_strips_pre_colon_whitespace() {
+        // Regression: the `\s*` between key and colon is consumed by the
+        // regex arm and must not end up inside the quoted key.
+        assert_eq!(add_missing_quotes("{ key : 1}"), "{\"key\": 1}");
+        assert_eq!(add_missing_quotes("{ key: 1}"), "{\"key\": 1}");
+        assert_eq!(
+            add_missing_quotes("[0, {a\t: 2}]"),
+            "[0, {\"a\": 2}]"
+        );
+        // Already-quoted keys must stay byte-identical (idempotence).
+        assert_eq!(add_missing_quotes("{\"key\": 1}"), "{\"key\": 1}");
+    }
 
     #[test]
     fn test_json_repairer_creation() {

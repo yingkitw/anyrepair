@@ -2,6 +2,39 @@
 
 ## Recently Completed ✅
 
+### YAML de-corruption + convergence (2026-12-04)
+- [x] **Corruption fixes** — comments/list items no longer colon-injected; `- name: api` no longer double-dashed (hidden for months: `contains("name: John")` matches inside `- - name: John`); `---` separators no longer become `- --`; `FixListFormatting` no longer flattens items to col 0
+- [x] **Convergence** — `FixIndentationStrategy` stack now pops on dedent (monotonic growth broke the fixpoint invariant; caught by the formal-invariants suite); `AdvancedIndentationStrategy` deleted (second indent model fighting the first)
+- [x] **Bare-key + list colon** — `list\n- a` → `list:\n- a` via `AddMissingColons` lookahead
+- [x] 7 YAML regression tests (`src/yaml.rs` tests module); scorecard damage now repairs to sensible YAML; idempotent
+- [x] Tests 707 → **714**; `cargo test` green; clippy 0 warnings; docs/CHANGELOG synced. Findings → MEMORY.md § YAML de-corruption
+
+### `Cow<'a, str>` strategy returns (2026-12-04)
+- [x] **`RepairStrategy::apply` → `Result<Cow<'a, str>>`** (public `traits` module — CHANGELOG notes the signature change): `Cow::Borrowed` on no-change fast paths (zero allocation), `Cow::Owned` otherwise; all **65 strategy impls** across 9 modules swept; `GenericRepairer` scopes the borrow and reassigns only on change
+- [x] **Honest A/B** (quiet host, back-to-back): RSS parity 29.7MB = 29.7MB — remaining copies are helper-internal; helper-level `Cow` parked as unmeasurable (~50MB memcpy ≈ 5ms)
+- [x] 707 tests green; clippy 0 warnings; SPEC trait contract + CHANGELOG + MEMORY ([[CowStrategyReturns]]) synced
+
+### `StripTrailingContentStrategy` byte-span rewrite (2026-12-04)
+- [x] Dropped the last `Vec<char>` in the JSON pipeline (4 bytes/char) — byte scan + span copy; `closing_bracket_ends_json(&str, byte)` signature
+- [x] A/B on 5.5MB damaged JSON (release, quiet host): peak RSS 54.1MB → **29.7MB (−45%)**; wall parity within noise (~0.30s both)
+- [x] 5 direct regression tests for the strategy (string-bracket/escape/Unicode/stray-closer/idempotence semantics)
+- [x] Tests 702 → **707**; `cargo test` green; clippy 0 warnings
+
+### Format-fidelity audit: all claimed formats repair well (2026-12-04)
+- [x] **`tests/format_fidelity.rs`** — damage → repair → validate scorecard for all 10 text formats (single-pass), replacing the throwaway audit probe
+- [x] **TOML multi-line no-op fix** — strategies were whole-content `^...$` anchors that bailed on every real document; `apply_per_line` driver + `fix_toml_bare_keys` + `[server`→`[server]` + quote-aware `,]`→`]` + validator `[`-line `]` check + missing-quotes guard for bare-legal values (numbers/bools/arrays/inline tables)
+- [x] **XML closer ladder** — typo'd closers rewritten in place (`</childn>`→`</child>`), missing closers inserted before the matching deeper closer, orphans dropped, truncation appends innermost-first (was: blind append-after-`</root>` → invalid output)
+- [x] **CSV** — unterminated quotes closed at EOL, `FixRaggedRowsStrategy` aligns rows to header column count, `AddHeadersStrategy` digit-heuristic only (plain headers survive)
+- [x] **Markdown** — unclosed code fences now closed; fence priority 72 (after FixBoldItalic 75) so balance-`*` appends don't corrupt the closing fence
+- [x] **Obsolete weakness-comments updated** in `tests/damage_scenarios.rs` (TOML quotes now work; `version = 0.1.0` correctly quoted as a 3-part string)
+- [x] Tests 691 → **702**; `cargo test` green; clippy 0 warnings. Findings → MEMORY.md § Format-fidelity audit
+
+### Function-quality audit: correctness + footprint (2026-12-04)
+- [x] **`add_missing_quotes` key-slice bug** — pre-colon whitespace leaked INSIDE the quoted key: `{ key : 1}` → `{"key ": 1}` (valid JSON, silently corrupted key). `match_key_rest` now returns `(key_start, key_end_word, colon)`; caller emits word chars only. Regression test added.
+- [x] **`replace_word_any` \b at UTF-8 continuation bytes** — byte-level boundary check fired between `é` and `True` (`"caféTrue"` → `"cafétrue"`); regex \b under Unicode \w does not. Both boundaries now use the Unicode-aware helpers (`prev_char_is_word`, `word_char_len_at`); `is_word_char_byte` deleted (0 callers). Tests updated (`€true` still matches — symbol ≠ word char).
+- [x] **Footprint micro-fixes** — `String::with_capacity` in `StripTrailingContent`/`StripJsComments` (was uncapped `String::new()` + per-char realloc); `fix_trailing_commas` gains a `contains(',')` gate (skips 2 full copies on comma-free input).
+- [x] Tests 689 → **691** (294 unit); `cargo test` green; clippy 0 warnings. Findings + anti-patterns harvested to MEMORY.md (§ Function-quality audit).
+
 ### Docs audit sync (2025-12-04)
 - [x] Test count **689** (292 unit + `proof_pipeline` 3); **8** binary formats in ARCHITECTURE
 - [x] **MCP content cap** — `MCP_MAX_CONTENT_BYTES` (16 MiB) + `test_mcp_rejects_oversized_content`
@@ -104,6 +137,8 @@
 ### Repair quality
 - [ ] **Format-preserving repairs** — Whitespace, comments, key order
 - [ ] **Schema-guided repair** — JSON Schema to coerce types / fill defaults
+- [x] ~~**`StripTrailingContentStrategy` byte-scan rewrite`~~ — **done 2026-12-04**: RSS −45% (54.1MB → 29.7MB on 5.5MB damaged JSON)
+- [x] ~~**Borrow-on-unchanged strategy returns**~~ — **done at trait level 2026-12-04**: `RepairStrategy::apply` now returns `Result<Cow<'a, str>>`; no-change fast paths return `Cow::Borrowed` (zero allocation). Helper-level `Cow` (`pattern.rs` helpers, `fix_trailing_commas` upfront copy) **deliberately parked**: measured ~50MB memcpy ≈ 5ms with RSS parity on a 5.5MB input — revisit only if large-input footprint becomes a real requirement
 
 ### Platform
 - [ ] **Web UI** — Browser-based repair

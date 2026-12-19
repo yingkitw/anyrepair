@@ -75,7 +75,9 @@ pub trait Repair {
 }
 
 pub trait RepairStrategy {
-    fn apply(&self, content: &str) -> Result<String>;
+    // Returns `Cow::Borrowed(content)` when the strategy made no change
+    // (zero allocation), `Cow::Owned` with the repaired content otherwise.
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>>;
     fn priority(&self) -> u8;   // higher = applied first
     fn name(&self) -> &str;
 }
@@ -250,7 +252,7 @@ to an idempotent fixpoint within 4 passes (verified exhaustively and by proptest
 
 | Category | Count | Location |
 |----------|------:|----------|
-| Library / module tests | 292 | `src/lib.rs` + modules |
+| Library / module tests | 306 | `src/lib.rs` + modules |
 | Binary (CLI handlers) | 20 | `src/main.rs` |
 | CLI | 15 | `tests/cli_tests.rs` |
 | Integration | 21 | `tests/integration_tests.rs` |
@@ -267,7 +269,8 @@ to an idempotent fixpoint within 4 passes (verified exhaustively and by proptest
 | Golden master | 26 | `tests/golden_master_tests.rs` |
 | Formal invariants | 14 | `tests/formal_invariants.rs` |
 | Proof pipeline (`formalmethods`) | 3 | `tests/proof_pipeline.rs` |
-| **Total** | **689** | `cargo test` |
+| Format fidelity (damage → repair → validate) | 11 | `tests/format_fidelity.rs` |
+| **Total** | **714** | `cargo test` |
 
 ## Dependencies (runtime)
 

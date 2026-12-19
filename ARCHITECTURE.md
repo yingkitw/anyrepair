@@ -155,7 +155,7 @@ sequenceDiagram
 
 | Suite | Tests | File |
 |-------|------:|------|
-| Library + modules | 292 | `src/**/*.rs` |
+| Library + modules | 306 | `src/**/*.rs` |
 | Binary (CLI handlers) | 20 | `src/main.rs` |
 | CLI | 15 | `tests/cli_tests.rs` |
 | Integration | 21 | `tests/integration_tests.rs` |
@@ -172,7 +172,8 @@ sequenceDiagram
 | Binary comprehensive | 74 | `tests/binary_comprehensive_tests.rs` |
 | Formal invariants | 14 | `tests/formal_invariants.rs` |
 | Proof pipeline (`formalmethods`) | 3 | `tests/proof_pipeline.rs` |
-| **Total** | **689** | |
+| Format fidelity (damage → repair → validate) | 11 | `tests/format_fidelity.rs` |
+| **Total** | **714** | |
 
 Run: `cargo test`. Benchmarks: `benches/repair_benchmarks.rs` (criterion).
 

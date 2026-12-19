@@ -250,10 +250,14 @@ license = Apache-2.0
 repository = https://github.com/yourusername/anyrepair"#;
 
     let result = repairer.repair(input).unwrap();
-    // The TOML repairer may not add quotes around all string values yet
-    assert!(result.contains("name = anyrepair"));
-    assert!(result.contains("version = 0.1.0"));
-    assert!(result.contains("description = A Rust crate for repairing LLM responses"));
+    // String values get quoted; numbers stay bare (validator value rules).
+    assert!(result.contains("name = \"anyrepair\""));
+    // `0.1.0` is a 3-part version string, not a TOML number: it must be
+    // quoted, unlike real numbers.
+    assert!(result.contains("version = \"0.1.0\""));
+    assert!(result.contains("description = \"A Rust crate for repairing LLM responses\""));
+    assert!(result.contains("license = \"Apache-2.0\""));
+    assert!(result.contains("repository = \"https://github.com/yourusername/anyrepair\""));
 
     // Test 2: Malformed arrays
     let input = r#"[array_test]
@@ -281,10 +285,12 @@ write = true
 admin = false"#;
 
     let result3 = repairer.repair(input3).unwrap();
-    // The TOML repairer may not add quotes around all string values yet
-    assert!(result3.contains("name = John Doe"));
-    assert!(result3.contains("email = john@example.com"));
-    assert!(result3.contains("theme = dark"));
+    // String values (including multi-word ones) get quoted; booleans stay bare.
+    assert!(result3.contains("name = \"John Doe\""));
+    assert!(result3.contains("email = \"john@example.com\""));
+    assert!(result3.contains("theme = \"dark\""));
+    assert!(result3.contains("read = true"));
+    assert!(result3.contains("admin = false"));
 }
 
 /// Test CSV repair with various damage scenarios

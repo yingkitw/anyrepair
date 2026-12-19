@@ -2,7 +2,7 @@
 
 ## Overview
 
-AnyRepair includes **689 comprehensive tests** covering all formats, damage patterns, streaming scenarios, and edge cases with 100% pass rate.
+AnyRepair includes **714 comprehensive tests** covering all formats, damage patterns, streaming scenarios, and edge cases with 100% pass rate.
 
 ## Test Organization
 
@@ -39,14 +39,14 @@ AnyRepair includes **689 comprehensive tests** covering all formats, damage patt
 
 ## Test Statistics
 
-- **Total Tests**: 689 tests
+- **Total Tests**: 714 tests
 - **Pass Rate**: 100%
 - **Test Files**: 15 integration suites (+ unit tests in `src/`)
 - **Coverage**: All 18 formats (10 text + 8 binary media) and major features; formal invariant suite covers idempotency, identity-on-valid, panic freedom, and convergence
 
 ## Test Suite Breakdown
 
-### 1. Unit Tests (292 tests)
+### 1. Unit Tests (306 tests)
 **Location**: `src/lib.rs` and format-specific modules
 
 **Coverage**:
@@ -128,7 +128,7 @@ AnyRepair includes **689 comprehensive tests** covering all formats, damage patt
 
 ### Total Coverage
 ```
-Unit Tests:              292 ✅
+Unit Tests:              306 ✅
 Binary (CLI handlers):    20 ✅
 Damage Scenarios:         18 ✅
 Complex Damage:           18 ✅
@@ -146,12 +146,13 @@ Binary Integration:      33 ✅
 Binary Comprehensive:    74 ✅
 Formal Invariants:       14 ✅
 Proof pipeline:           3 ✅
+Format Fidelity:         11 ✅
 ─────────────────────────────
-TOTAL:                   689 ✅
+TOTAL:                   714 ✅
 ```
 
 ### Pass Rate
-- **Overall**: 100% (689/689 passing)
+- **Overall**: 100% (714/714 passing)
 - **All Formats**: 10/10 covered (JSON, YAML, Markdown, XML, TOML, CSV, INI, Diff, Properties, Env)
 - **All Features**: Streaming, MCP integration, format auto-detection, validation, key-value repair
 

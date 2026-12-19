@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-test:
+    name: Build / test / lint / doc
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build (lib, bins, tests, examples, benches)
+        run: cargo build --all-targets
+
+      - name: Test
+        run: cargo test
+
+      - name: Lint (clippy, warnings are errors)
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Docs
+        run: cargo doc --no-deps
+
+  release-build:
+    name: Release binary builds
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: macos-latest
+            target: aarch64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          target: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+
+      # Profile `dist`: opt-level z, fat LTO, strip — mirrors distributed builds.
+      - name: Build release binaries
+        run: cargo build --profile dist --target ${{ matrix.target }}
+
+      - name: Smoke test the CLI
+        run: |
+          printf '{"a": True, "b": [1, 2,],' > damaged.json
+          ./target/${{ matrix.target }}/dist/anyrepair repair --format json damaged.json

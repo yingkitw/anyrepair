@@ -1,6 +1,7 @@
 //! Core traits for repair functionality
 
 use crate::error::Result;
+use std::borrow::Cow;
 
 /// Trait for repairing content of various formats
 pub trait Repair {
@@ -16,8 +17,10 @@ pub trait Repair {
 
 /// Trait for format-specific repair strategies
 pub trait RepairStrategy {
-    /// Apply the repair strategy to the content
-    fn apply(&self, content: &str) -> Result<String>;
+    /// Apply the repair strategy to the content. Returns `Cow::Borrowed`
+    /// when the strategy made no change (no allocation), `Cow::Owned` with
+    /// the repaired content otherwise.
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>>;
 
     /// Get the priority of this strategy (higher = more important)
     fn priority(&self) -> u8;

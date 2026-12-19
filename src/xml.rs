@@ -1,75 +1,157 @@
 //! XML repair module
 
+use std::borrow::Cow;
+
 use crate::error::Result;
 use crate::traits::{Repair, RepairStrategy, Validator};
 
-/// Find all opening tags matching `<(\w+)([^>]*)>` in order.
-///
-/// Returns `(tag_name, attributes)` for each non-overlapping leftmost match.
-/// Closing tags (`</...>`), declarations (`<?...?>`), and CDATA (`<![...]>`)
-/// do not start with a word character and are therefore skipped.
-fn find_open_tags(content: &str) -> Vec<(String, String)> {
-    let chars: Vec<char> = content.chars().collect();
-    let n = chars.len();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < n {
-        if chars[i] == '<' && i + 1 < n {
-            // XML declaration / processing instruction: skip past '?>' so the
-            // tag walker never treats `<?xml ...?>` as an open tag.
-            if chars[i + 1] == '?' {
-                let mut j = i + 2;
-                while j + 1 < n && !(chars[j] == '?' && chars[j + 1] == '>') {
-                    j += 1;
-                }
-                i = if j + 1 < n { j + 2 } else { n };
-                continue;
-            }
-            // Closing tag: emit as "/name" so the unclosed-tag strategy's
-            // stack can pop it. Previously closing tags were skipped
-            // entirely, so every repair re-appended all closers (divergent).
-            if chars[i + 1] == '/' {
-                let name_start = i + 2;
-                let mut j = name_start;
-                while j < n && is_word_char(chars[j]) {
-                    j += 1;
-                }
-                if j < n && chars[j] == '>' && j > name_start {
-                    let name: String = chars[name_start..j].iter().collect();
-                    out.push((format!("/{name}"), String::new()));
-                    i = j + 1;
-                    continue;
-                }
-            }
-            if is_word_char(chars[i + 1]) {
-                // \w+ (tag name)
-                let name_start = i + 1;
-                let mut j = name_start;
-                while j < n && is_word_char(chars[j]) {
-                    j += 1;
-                }
-                // [^>]* (attributes)
-                let attrs_start = j;
-                while j < n && chars[j] != '>' {
-                    j += 1;
-                }
-                if j < n && chars[j] == '>' {
-                    let name: String = chars[name_start..attrs_start].iter().collect();
-                    let attrs: String = chars[attrs_start..j].iter().collect();
-                    out.push((name, attrs));
-                    i = j + 1;
-                    continue;
-                }
-            }
-        }
-        i += 1;
-    }
-    out
-}
 
 #[inline]
 fn is_word_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
+}
+
+/// Byte-level name-char check for the tag scanner: ASCII word chars plus
+/// non-ASCII lead/continuation bytes (valid inside XML names).
+#[inline]
+fn is_word_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80
+}
+
+/// One structural XML tag occurrence with byte positions.
+struct TagSpan {
+    /// Byte index of `<`.
+    start: usize,
+    /// Byte range of the tag name (after `<` or `</`).
+    name_start: usize,
+    name_end: usize,
+    /// Byte index just past the closing `>`.
+    end: usize,
+    is_close: bool,
+}
+
+/// Scan structural tags (`<name ...>` / `</name>`), skipping declarations,
+/// comments, and CDATA (anything whose first inner char is `?` or `!`).
+fn scan_tag_spans(content: &str) -> Vec<TagSpan> {
+    let bytes = content.as_bytes();
+    let n = bytes.len();
+    let mut spans = Vec::new();
+    let mut i = 0;
+    while i < n {
+        if bytes[i] != b'<' {
+            i += 1;
+            continue;
+        }
+        if i + 1 < n && (bytes[i + 1] == b'?' || bytes[i + 1] == b'!') {
+            // `<?xml ...?>` / `<!-- ... -->` / `<![CDATA[ ...]]>`: skip to the
+            // next `>` — the same contract the validator uses for `?`/`!`.
+            let mut j = i + 1;
+            while j < n && bytes[j] != b'>' {
+                j += 1;
+            }
+            i = if j < n { j + 1 } else { n };
+            continue;
+        }
+        let is_close = i + 1 < n && bytes[i + 1] == b'/';
+        let name_start = if is_close { i + 2 } else { i + 1 };
+        if name_start >= n {
+            break;
+        }
+        let mut j = name_start;
+        while j < n && is_word_byte(bytes[j]) {
+            j += 1;
+        }
+        if j == name_start {
+            // `<` not starting a tag (comparison operator, stray bracket).
+            i += 1;
+            continue;
+        }
+        let (end, valid) = if is_close {
+            // Closing tag: optional whitespace, then `>`.
+            let mut k = j;
+            while k < n && bytes[k].is_ascii_whitespace() {
+                k += 1;
+            }
+            if k < n && bytes[k] == b'>' { (k + 1, true) } else { (n, false) }
+        } else {
+            // Opening tag: attributes run to the next `>`.
+            let mut k = j;
+            while k < n && bytes[k] != b'>' {
+                k += 1;
+            }
+            if k < n { (k + 1, true) } else { (n, false) }
+        };
+        if !valid {
+            i += 1;
+            continue;
+        }
+        spans.push(TagSpan { start: i, name_start, name_end: j, end, is_close });
+        i = end;
+    }
+    spans
+}
+
+/// Balance the tag stack, in priority order:
+///
+/// 1. A closer matching the innermost open tag pops it.
+/// 2. A closer matching a deeper tag means tags above it were never closed
+///    — their closers are inserted before it.
+/// 3. A closer matching nothing is a typo (`</childn>`): rewritten to the
+///    innermost open tag. With nothing open, it is an orphan and dropped.
+/// 4. At end-of-input, anything still open (truncated document) gets its
+///    closer appended, innermost first.
+///
+/// Unlike the previous append-only version, closers land in the right place,
+/// so the repaired document passes the stack validator.
+fn fix_unclosed_tags(content: &str) -> String {
+    let spans = scan_tag_spans(content);
+    let mut stack: Vec<&str> = Vec::new();
+    let mut out = String::with_capacity(content.len());
+    let mut last = 0usize;
+
+    for tag in &spans {
+        let name = &content[tag.name_start..tag.name_end];
+        if !tag.is_close {
+            // `<name .../>` closes itself; only `<name ...>` pushes.
+            let self_closing = content[tag.name_end..tag.end].trim_end().ends_with('/');
+            if !self_closing {
+                stack.push(name);
+            }
+            continue;
+        }
+        match stack.iter().rposition(|&open| open == name) {
+            Some(idx) if idx + 1 == stack.len() => {
+                stack.pop();
+            }
+            Some(idx) => {
+                out.push_str(&content[last..tag.start]);
+                while stack.len() > idx + 1 {
+                    out.push_str("</");
+                    out.push_str(stack.pop().unwrap());
+                    out.push('>');
+                }
+                stack.pop();
+                last = tag.start;
+            }
+            None => {
+                out.push_str(&content[last..tag.start]);
+                if let Some(&expected) = stack.last() {
+                    out.push_str("</");
+                    out.push_str(expected);
+                    out.push('>');
+                    stack.pop();
+                }
+                last = tag.end;
+            }
+        }
+    }
+    out.push_str(&content[last..]);
+    while let Some(open) = stack.pop() {
+        out.push_str("</");
+        out.push_str(open);
+        out.push('>');
+    }
+    out
 }
 
 /// Quote unquoted XML attribute values.
@@ -279,35 +361,8 @@ fn xml_structure_valid(content: &str) -> bool {
 struct FixUnclosedTagsStrategy;
 
 impl RepairStrategy for FixUnclosedTagsStrategy {
-    fn apply(&self, content: &str) -> Result<String> {
-        let mut result = content.to_string();
-        let mut open_tags = Vec::new();
-
-        // Find all opening tags
-        for (tag_name, attributes) in find_open_tags(&result) {
-            // Check if it's a self-closing tag
-            if attributes.ends_with('/') {
-                continue;
-            }
-
-            // Check if it's a closing tag
-            if let Some(stripped) = tag_name.strip_prefix('/') {
-                if let Some(expected_tag) = open_tags.pop()
-                    && expected_tag != stripped {
-                        // Mismatched closing tag
-                        open_tags.push(expected_tag);
-                    }
-            } else {
-                open_tags.push(tag_name);
-            }
-        }
-
-        // Close any remaining open tags
-        for tag in open_tags.iter().rev() {
-            result.push_str(&format!("</{tag}>"));
-        }
-
-        Ok(result)
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
+        Ok(Cow::Owned(fix_unclosed_tags(content)))
     }
 
     fn priority(&self) -> u8 {
@@ -323,8 +378,8 @@ impl RepairStrategy for FixUnclosedTagsStrategy {
 struct FixMalformedAttributesStrategy;
 
 impl RepairStrategy for FixMalformedAttributesStrategy {
-    fn apply(&self, content: &str) -> Result<String> {
-        Ok(quote_attributes(content))
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
+        Ok(Cow::Owned(quote_attributes(content)))
     }
 
     fn priority(&self) -> u8 {
@@ -340,7 +395,7 @@ impl RepairStrategy for FixMalformedAttributesStrategy {
 struct FixInvalidCharactersStrategy;
 
 impl RepairStrategy for FixInvalidCharactersStrategy {
-    fn apply(&self, content: &str) -> Result<String> {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
         let mut result = String::with_capacity(content.len() * 2);
         let mut chars = content.chars().peekable();
 
@@ -371,7 +426,7 @@ impl RepairStrategy for FixInvalidCharactersStrategy {
             }
         }
 
-        Ok(result)
+        Ok(Cow::Owned(result))
     }
 
     fn priority(&self) -> u8 {
@@ -387,8 +442,8 @@ impl RepairStrategy for FixInvalidCharactersStrategy {
 struct FixMissingQuotesStrategy;
 
 impl RepairStrategy for FixMissingQuotesStrategy {
-    fn apply(&self, content: &str) -> Result<String> {
-        Ok(quote_attributes(content))
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
+        Ok(Cow::Owned(quote_attributes(content)))
     }
 
     fn priority(&self) -> u8 {
@@ -404,11 +459,11 @@ impl RepairStrategy for FixMissingQuotesStrategy {
 struct FixSelfClosingTagsStrategy;
 
 impl RepairStrategy for FixSelfClosingTagsStrategy {
-    fn apply(&self, content: &str) -> Result<String> {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
         // The original regex `<(\w+)([^>]*)/>` reconstructed each self-closing
         // tag verbatim from its captures, making this a no-op. Preserve that
         // behavior by returning the content unchanged.
-        Ok(content.to_string())
+        Ok(Cow::Borrowed(content))
     }
 
     fn priority(&self) -> u8 {
@@ -424,15 +479,15 @@ impl RepairStrategy for FixSelfClosingTagsStrategy {
 struct AddXmlDeclarationStrategy;
 
 impl RepairStrategy for AddXmlDeclarationStrategy {
-    fn apply(&self, content: &str) -> Result<String> {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
         let trimmed = content.trim();
 
         if !trimmed.starts_with("<?xml") {
-            Ok(format!(
+            Ok(Cow::Owned(format!(
                 "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n{trimmed}"
-            ))
+            )))
         } else {
-            Ok(trimmed.to_string())
+            Ok(Cow::Borrowed(trimmed))
         }
     }
 

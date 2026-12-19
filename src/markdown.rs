@@ -3,6 +3,8 @@
 //! Provides comprehensive Markdown repair functionality with multiple strategies
 //! for fixing common Markdown issues from LLM outputs.
 
+use std::borrow::Cow;
+
 use crate::error::Result;
 use crate::traits::{Repair, RepairStrategy, Validator};
 
@@ -235,8 +237,8 @@ impl RepairStrategy for FixHeaderSpacingStrategy {
         "FixHeaderSpacing"
     }
 
-    fn apply(&self, content: &str) -> Result<String> {
-        Ok(fix_header_spacing(content))
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
+        Ok(Cow::Owned(fix_header_spacing(content)))
     }
 
     fn priority(&self) -> u8 {
@@ -252,7 +254,7 @@ impl RepairStrategy for FixCodeBlockFencesStrategy {
         "FixCodeBlockFences"
     }
 
-    fn apply(&self, content: &str) -> Result<String> {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
         let lines: Vec<&str> = content.lines().collect();
         let mut result = String::new();
         let mut in_code_block = false;
@@ -267,11 +269,20 @@ impl RepairStrategy for FixCodeBlockFencesStrategy {
             result.push('\n');
         }
 
-        Ok(result.trim_end().to_string())
+        // Unclosed fence: close it so the document has balanced fences
+        // (the validator requires an even ``` count).
+        if in_code_block {
+            result.push_str("```");
+        }
+
+        Ok(Cow::Owned(result.trim_end().to_string()))
     }
 
     fn priority(&self) -> u8 {
-        90
+        // After FixBoldItalic (75): its trailing `*`/`**` append must land on
+        // the last text line, not after this strategy's closing fence
+        // (which would produce an invalid-ish ```` ```* ```` fence line).
+        72
     }
 }
 
@@ -283,8 +294,8 @@ impl RepairStrategy for FixListFormattingStrategy {
         "FixListFormatting"
     }
 
-    fn apply(&self, content: &str) -> Result<String> {
-        Ok(fix_list_items(content))
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
+        Ok(Cow::Owned(fix_list_items(content)))
     }
 
     fn priority(&self) -> u8 {
@@ -300,7 +311,7 @@ impl RepairStrategy for FixLinkFormattingStrategy {
         "FixLinkFormatting"
     }
 
-    fn apply(&self, content: &str) -> Result<String> {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
         // Validate and fix link syntax
         let mut result = content.to_string();
 
@@ -310,7 +321,7 @@ impl RepairStrategy for FixLinkFormattingStrategy {
         result = result.replace("( ", "(");
         result = result.replace(" )", ")");
 
-        Ok(result)
+        Ok(Cow::Owned(result))
     }
 
     fn priority(&self) -> u8 {
@@ -326,7 +337,7 @@ impl RepairStrategy for FixBoldItalicStrategy {
         "FixBoldItalic"
     }
 
-    fn apply(&self, content: &str) -> Result<String> {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
         let mut result = content.to_string();
 
         // Fix unmatched bold markers
@@ -341,7 +352,7 @@ impl RepairStrategy for FixBoldItalicStrategy {
             result.push('*');
         }
 
-        Ok(result)
+        Ok(Cow::Owned(result))
     }
 
     fn priority(&self) -> u8 {
@@ -357,7 +368,7 @@ impl RepairStrategy for AddMissingNewlinesStrategy {
         "AddMissingNewlines"
     }
 
-    fn apply(&self, content: &str) -> Result<String> {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
         let lines: Vec<&str> = content.lines().collect();
         let mut result = String::new();
 
@@ -373,7 +384,7 @@ impl RepairStrategy for AddMissingNewlinesStrategy {
             result.push('\n');
         }
 
-        Ok(result.trim_end().to_string())
+        Ok(Cow::Owned(result.trim_end().to_string()))
     }
 
     fn priority(&self) -> u8 {
@@ -389,7 +400,7 @@ impl RepairStrategy for FixTableFormattingStrategy {
         "FixTableFormatting"
     }
 
-    fn apply(&self, content: &str) -> Result<String> {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
         let lines: Vec<&str> = content.lines().collect();
         let mut result = String::new();
 
@@ -405,7 +416,7 @@ impl RepairStrategy for FixTableFormattingStrategy {
             result.push('\n');
         }
 
-        Ok(result.trim_end().to_string())
+        Ok(Cow::Owned(result.trim_end().to_string()))
     }
 
     fn priority(&self) -> u8 {
@@ -421,7 +432,7 @@ impl RepairStrategy for FixNestedListsStrategy {
         "FixNestedLists"
     }
 
-    fn apply(&self, content: &str) -> Result<String> {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
         let lines: Vec<&str> = content.lines().collect();
         let mut result = String::new();
 
@@ -445,7 +456,7 @@ impl RepairStrategy for FixNestedListsStrategy {
             result.push('\n');
         }
 
-        Ok(result.trim_end().to_string())
+        Ok(Cow::Owned(result.trim_end().to_string()))
     }
 
     fn priority(&self) -> u8 {
@@ -461,7 +472,7 @@ impl RepairStrategy for FixImageSyntaxStrategy {
         "FixImageSyntax"
     }
 
-    fn apply(&self, content: &str) -> Result<String> {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
         let mut result = content.to_string();
 
         // Fix common image syntax issues
@@ -470,7 +481,7 @@ impl RepairStrategy for FixImageSyntaxStrategy {
         result = result.replace("( ", "(");
         result = result.replace(" )", ")");
 
-        Ok(result)
+        Ok(Cow::Owned(result))
     }
 
     fn priority(&self) -> u8 {

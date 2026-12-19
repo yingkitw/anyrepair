@@ -148,7 +148,7 @@ Add to `claude_desktop_config.json`:
 - `test_mcp_server_has_repair_tools` - Tool availability
 - `test_mcp_server_repair_json` - JSON repair functionality
 
-**Total Tests:** 689/689 passing ✅
+**Total Tests:** 714/714 passing ✅
 
 ## Performance Characteristics
 

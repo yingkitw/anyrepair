@@ -1,5 +1,7 @@
 //! TOML repair module
 
+use std::borrow::Cow;
+
 use crate::error::Result;
 use crate::traits::{Repair, RepairStrategy, Validator};
 
@@ -37,6 +39,20 @@ fn eat_ws(chars: &[char], pos: &mut usize, end: usize) {
     while *pos < end && chars[*pos].is_whitespace() {
         *pos += 1;
     }
+}
+
+/// Apply a line-anchored transform to every line of the content. The TOML
+/// fixers match `^...$`; driving them per line makes them work on real
+/// multi-line documents instead of only single-line content.
+fn apply_per_line(content: &str, f: impl Fn(&str) -> String) -> String {
+    let mut out = String::with_capacity(content.len());
+    for (i, line) in content.lines().enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        out.push_str(&f(line));
+    }
+    out
 }
 
 /// `^(\s*)([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*([^"'\s].*[^"'\s])\s*$` → `indent + key + " = \"" + value + "\""`
@@ -79,6 +95,18 @@ fn fix_toml_missing_quotes(content: &str) -> String {
         return content.to_string();
     }
     let value: String = chars[value_start..value_end].iter().collect();
+    // Values that are already legal bare TOML must not gain quotes:
+    // numbers, booleans, arrays (`[...]`), and inline tables (`{...}`).
+    // This mirrors the validator's own value rules so repair output passes it.
+    if value.starts_with('[')
+        || value.starts_with('{')
+        || value.parse::<i64>().is_ok()
+        || value.parse::<f64>().is_ok()
+        || value == "true"
+        || value == "false"
+    {
+        return content.to_string();
+    }
     let mut out = format!("{}{} = \"{}\"", indent, key, value);
     if eff_end < n {
         out.push('\n');
@@ -86,33 +114,86 @@ fn fix_toml_missing_quotes(content: &str) -> String {
     out
 }
 
-/// `\[([^,\]]+),\]` → `[content]` (remove trailing comma in single-element array).
+/// True if `key` is a legal bare (possibly dotted) TOML key:
+/// `[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*`.
+fn is_bare_toml_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.split('.').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        })
+}
+
+/// Quote a key that is not a legal bare TOML key
+/// (`key with space = "v"` → `"key with space" = "v"`).
+/// Comment, table, and empty lines pass through untouched.
+fn fix_toml_bare_keys(line: &str) -> String {
+    let trimmed = line.trim_start();
+    if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('[') {
+        return line.to_string();
+    }
+    let Some(eq) = trimmed.find('=') else {
+        return line.to_string();
+    };
+    let key = trimmed[..eq].trim_end();
+    if key.is_empty()
+        || key.starts_with('"')
+        || key.starts_with('\'')
+        || is_bare_toml_key(key)
+    {
+        return line.to_string();
+    }
+    let indent_len = line.len() - trimmed.len();
+    let mut out = String::with_capacity(line.len() + 4);
+    out.push_str(&line[..indent_len]);
+    out.push('"');
+    out.push_str(key);
+    out.push_str("\" = ");
+    out.push_str(trimmed[eq + 1..].trim_start());
+    out
+}
+
+/// Remove a trailing comma directly before a closing `]`
+/// (`[1, 2, 3,]` → `[1, 2, 3]`, also with whitespace: `[1, 2, ]`).
+/// Quote-aware: `,]` inside a quoted scalar is left verbatim.
 fn fix_toml_malformed_arrays(content: &str) -> String {
-    let chars: Vec<char> = content.chars().collect();
-    let n = chars.len();
+    let bytes = content.as_bytes();
+    let n = bytes.len();
     let mut out = String::with_capacity(content.len());
     let mut i = 0;
     while i < n {
-        if chars[i] == '[' {
-            // [^,\]]+ (content with no comma or ])
-            let mut j = i + 1;
-            let content_start = j;
-            while j < n && chars[j] != ',' && chars[j] != ']' {
-                j += 1;
-            }
-            if j > content_start && j < n && chars[j] == ',' {
-                // ,]
-                if j + 1 < n && chars[j + 1] == ']' {
-                    let inner: String = chars[content_start..j].iter().collect();
-                    out.push('[');
-                    out.push_str(&inner);
-                    out.push(']');
-                    i = j + 2;
-                    continue;
+        let b = bytes[i];
+        if b == b'"' || b == b'\'' {
+            // Quoted scalar: emit verbatim (double quotes honor `\\` escapes).
+            out.push(b as char);
+            i += 1;
+            while i < n {
+                let c = bytes[i];
+                out.push(c as char);
+                i += 1;
+                if c == b'\\' && b == b'"' && i < n {
+                    out.push(bytes[i] as char);
+                    i += 1;
+                } else if c == b {
+                    break;
                 }
             }
+            continue;
         }
-        out.push(chars[i]);
+        if b == b',' {
+            // Trailing comma: `,(\s*)]` — drop the comma and the whitespace.
+            let mut j = i + 1;
+            while j < n && bytes[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if j < n && bytes[j] == b']' {
+                i = j;
+                continue;
+            }
+        }
+        out.push(b as char);
         i += 1;
     }
     out
@@ -135,7 +216,22 @@ fn fix_toml_malformed_tables(content: &str) -> String {
     while pos < eff_end && chars[pos] != ']' {
         pos += 1;
     }
-    if pos == name_start || pos >= eff_end || chars[pos] != ']' {
+    // `[server` — the name ran to end-of-line without its closing `]`.
+    // Truncated table headers are common LLM truncation damage. Guard
+    // against multiline-array continuation lines (`[1, 2,`) and truncated
+    // array-of-tables headers (`[[products`): those must not gain a `]`.
+    if pos == name_start || pos >= eff_end {
+        let name: String = chars[name_start..pos].iter().collect();
+        let table_like = pos > name_start
+            && !name.contains(',')
+            && !name.contains('[')
+            && !name.contains('=');
+        if table_like {
+            return format!("{}[{}]", indent, name);
+        }
+        return content.to_string();
+    }
+    if chars[pos] != ']' {
         return content.to_string();
     }
     let name: String = chars[name_start..pos].iter().collect();
@@ -320,6 +416,7 @@ impl TomlRepairer {
     /// Create a new TOML repairer
     pub fn new() -> Self {
         let strategies: Vec<Box<dyn RepairStrategy>> = vec![
+            Box::new(FixBareKeysStrategy),
             Box::new(FixMissingQuotesStrategy),
             Box::new(FixMalformedArraysStrategy),
             Box::new(FixMalformedTablesStrategy),
@@ -415,7 +512,16 @@ fn toml_structure_valid(content: &str) -> bool {
 
     for line in content.lines() {
         let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('[') {
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+
+        if trimmed.starts_with('[') {
+            // Table (or array-of-tables) header: must carry its closing `]`
+            // (`[server` is truncated input, not a valid header).
+            if !trimmed.contains(']') {
+                return false;
+            }
             continue;
         }
 
@@ -444,9 +550,26 @@ fn toml_structure_valid(content: &str) -> bool {
 /// Strategy to fix missing quotes around string values
 struct FixMissingQuotesStrategy;
 
+/// Strategy to quote keys that are not legal bare TOML keys
+struct FixBareKeysStrategy;
+
+impl RepairStrategy for FixBareKeysStrategy {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
+        Ok(Cow::Owned(apply_per_line(content, fix_toml_bare_keys)))
+    }
+
+    fn priority(&self) -> u8 {
+        7
+    }
+
+    fn name(&self) -> &str {
+        "FixBareKeysStrategy"
+    }
+}
+
 impl RepairStrategy for FixMissingQuotesStrategy {
-    fn apply(&self, content: &str) -> Result<String> {
-        Ok(fix_toml_missing_quotes(content))
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
+        Ok(Cow::Owned(apply_per_line(content, fix_toml_missing_quotes)))
     }
 
     fn priority(&self) -> u8 {
@@ -462,8 +585,8 @@ impl RepairStrategy for FixMissingQuotesStrategy {
 struct FixMalformedArraysStrategy;
 
 impl RepairStrategy for FixMalformedArraysStrategy {
-    fn apply(&self, content: &str) -> Result<String> {
-        Ok(fix_toml_malformed_arrays(content))
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
+        Ok(Cow::Owned(apply_per_line(content, fix_toml_malformed_arrays)))
     }
 
     fn priority(&self) -> u8 {
@@ -479,8 +602,8 @@ impl RepairStrategy for FixMalformedArraysStrategy {
 struct FixMalformedTablesStrategy;
 
 impl RepairStrategy for FixMalformedTablesStrategy {
-    fn apply(&self, content: &str) -> Result<String> {
-        Ok(fix_toml_malformed_tables(content))
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
+        Ok(Cow::Owned(apply_per_line(content, fix_toml_malformed_tables)))
     }
 
     fn priority(&self) -> u8 {
@@ -496,8 +619,8 @@ impl RepairStrategy for FixMalformedTablesStrategy {
 struct FixMalformedStringsStrategy;
 
 impl RepairStrategy for FixMalformedStringsStrategy {
-    fn apply(&self, content: &str) -> Result<String> {
-        Ok(fix_toml_malformed_strings(content))
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
+        Ok(Cow::Owned(apply_per_line(content, fix_toml_malformed_strings)))
     }
 
     fn priority(&self) -> u8 {
@@ -513,8 +636,8 @@ impl RepairStrategy for FixMalformedStringsStrategy {
 struct FixMalformedNumbersStrategy;
 
 impl RepairStrategy for FixMalformedNumbersStrategy {
-    fn apply(&self, content: &str) -> Result<String> {
-        Ok(fix_toml_malformed_numbers(content))
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
+        Ok(Cow::Owned(apply_per_line(content, fix_toml_malformed_numbers)))
     }
 
     fn priority(&self) -> u8 {
@@ -530,8 +653,8 @@ impl RepairStrategy for FixMalformedNumbersStrategy {
 struct FixMalformedDatesStrategy;
 
 impl RepairStrategy for FixMalformedDatesStrategy {
-    fn apply(&self, content: &str) -> Result<String> {
-        Ok(fix_toml_malformed_dates(content))
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
+        Ok(Cow::Owned(apply_per_line(content, fix_toml_malformed_dates)))
     }
 
     fn priority(&self) -> u8 {
@@ -547,13 +670,13 @@ impl RepairStrategy for FixMalformedDatesStrategy {
 struct AddTableHeadersStrategy;
 
 impl RepairStrategy for AddTableHeadersStrategy {
-    fn apply(&self, content: &str) -> Result<String> {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
         let lines: Vec<&str> = content.lines().collect();
 
         // Idempotency: if a table header already exists anywhere, the content
         // is not header-less — adding another [root] would never converge.
         if lines.iter().any(|l| l.trim().starts_with('[')) {
-            return Ok(content.to_string());
+            return Ok(Cow::Borrowed(content));
         }
 
         let mut result = Vec::new();
@@ -571,7 +694,7 @@ impl RepairStrategy for AddTableHeadersStrategy {
             result.push(line.to_string());
         }
 
-        Ok(result.join("\n"))
+        Ok(Cow::Owned(result.join("\n")))
     }
 
     fn priority(&self) -> u8 {

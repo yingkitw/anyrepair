@@ -10,7 +10,7 @@ A Rust crate for repairing malformed structured data across **10 text formats** 
 
 ```toml
 [dependencies]
-anyrepair = "0.2.14"
+anyrepair = "0.2.15"
 ```
 
 ### Basic Usage
@@ -87,10 +87,10 @@ docker run --rm -i anyrepair anyrepair-mcp
 
 ## What's New
 
-### v0.2.14
+### v0.2.15
 
 - **formalmethods proofs** — Kani removed; `tests/proof_pipeline.rs` + `proof_*` harnesses (`formalmethods` 0.2.2)
-- **MCP** — 16 MiB `content` cap; **689 tests**
+- **MCP** — 16 MiB `content` cap; **714 tests**
 
 ### v0.2.13
 
@@ -98,7 +98,7 @@ docker run --rm -i anyrepair anyrepair-mcp
 - **FLAC repair** — `fLaC` signature case repair, truncated metadata-block length clamping (`FlacRepairer`)
 - **Binary format detection** — magic-bytes auto-detection now covers 8 media formats
 - **API**: `BINARY_FORMATS` gains `webp` + `flac`; `WebpRepairer`/`FlacRepairer` re-exported
-- **689 tests**, all passing
+- **714 tests**, all passing
 
 ### Formal validation (2026-12-01)
 
@@ -165,7 +165,7 @@ Structured data from LLMs, APIs, or manual editing is often malformed. AnyRepair
 - Streaming for large files
 - Binary media repair (PNG, JPEG, WebP, WAV, MP3, FLAC, MP4, MOV)
 - Python-compatible JSON API
-- 689 tests (`cargo test`), including formal-invariants and `formalmethods` proof harnesses
+- 714 tests (`cargo test`), including formal-invariants and `formalmethods` proof harnesses
 
 ## Dependencies
 
@@ -322,7 +322,7 @@ cargo test          # all suites, including formal-invariants + proof_pipeline
 
 | Suite | Tests |
 |-------|------:|
-| Library / modules | 292 |
+| Library / modules | 306 |
 | Binary (CLI handlers) | 20 |
 | CLI | 15 |
 | Integration | 21 |
@@ -337,7 +337,8 @@ cargo test          # all suites, including formal-invariants + proof_pipeline
 | Golden master | 26 |
 | Corpus | 17 |
 | Damage + complex damage + complex streaming | 54 |
-| **Total** | **689** |
+| Format fidelity (damage → repair → validate) | 11 |
+| **Total** | **714** |
 
 See [TEST_SUMMARY.md](docs/TEST_SUMMARY.md) for more detail.
 

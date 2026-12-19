@@ -30,11 +30,21 @@ impl GenericRepairer {
         let mut applied = Vec::new();
 
         for strategy in self.strategies.iter() {
-            if let Ok(result) = strategy.apply(&repaired)
-                && result != repaired {
-                    applied.push(strategy.name().to_string());
-                    repaired = result;
+            // `apply` returns `Cow::Borrowed(&repaired)` when the strategy
+            // made no change — nothing is allocated or compared beyond a
+            // borrow. Scope the borrow so `repaired` can be reassigned.
+            let next: Option<String> = {
+                let result = strategy.apply(&repaired)?;
+                if result != repaired.as_str() {
+                    Some(result.into_owned())
+                } else {
+                    None
                 }
+            };
+            if let Some(next) = next {
+                applied.push(strategy.name().to_string());
+                repaired = next;
+            }
         }
 
         Ok((repaired, applied))
@@ -110,6 +120,7 @@ impl Repair for GenericRepairer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::borrow::Cow;
 
     /// Simple validator that considers content valid if it equals "ok".
     struct MockValidator;
@@ -129,8 +140,8 @@ mod tests {
     /// No-op strategy that returns content unchanged.
     struct NoopStrategy;
     impl RepairStrategy for NoopStrategy {
-        fn apply(&self, content: &str) -> Result<String> {
-            Ok(content.to_string())
+        fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
+            Ok(Cow::Borrowed(content))
         }
         fn priority(&self) -> u8 {
             0

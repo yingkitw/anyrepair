@@ -1,5 +1,7 @@
 //! Diff/Unified diff repair module
 
+use std::borrow::Cow;
+
 use crate::error::Result;
 use crate::traits::{Repair, RepairStrategy, Validator};
 
@@ -318,7 +320,7 @@ impl Validator for DiffValidator {
 struct FixMissingHunkHeadersStrategy;
 
 impl RepairStrategy for FixMissingHunkHeadersStrategy {
-    fn apply(&self, content: &str) -> Result<String> {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
         let lines: Vec<&str> = content.lines().collect();
         let mut result = Vec::new();
         let mut has_hunk = false;
@@ -380,7 +382,7 @@ impl RepairStrategy for FixMissingHunkHeadersStrategy {
             result.push(line.to_string());
         }
 
-        Ok(result.join("\n"))
+        Ok(Cow::Owned(result.join("\n")))
     }
 
     fn priority(&self) -> u8 {
@@ -396,7 +398,7 @@ impl RepairStrategy for FixMissingHunkHeadersStrategy {
 struct FixLinePrefixesStrategy;
 
 impl RepairStrategy for FixLinePrefixesStrategy {
-    fn apply(&self, content: &str) -> Result<String> {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
         let lines: Vec<&str> = content.lines().collect();
         let mut result = Vec::new();
         let mut in_hunk = false;
@@ -435,7 +437,7 @@ impl RepairStrategy for FixLinePrefixesStrategy {
             }
         }
 
-        Ok(result.join("\n"))
+        Ok(Cow::Owned(result.join("\n")))
     }
 
     fn priority(&self) -> u8 {
@@ -451,7 +453,7 @@ impl RepairStrategy for FixLinePrefixesStrategy {
 struct FixMissingNewlinesStrategy;
 
 impl RepairStrategy for FixMissingNewlinesStrategy {
-    fn apply(&self, content: &str) -> Result<String> {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
         // Ensure content ends with newline
         // Handle both cases: content as string and content as lines joined
         let mut result = content.to_string();
@@ -462,7 +464,7 @@ impl RepairStrategy for FixMissingNewlinesStrategy {
             result.push('\n');
         }
 
-        Ok(result)
+        Ok(Cow::Owned(result))
     }
 
     fn priority(&self) -> u8 {
@@ -478,7 +480,7 @@ impl RepairStrategy for FixMissingNewlinesStrategy {
 struct FixMalformedHunkRangesStrategy;
 
 impl RepairStrategy for FixMalformedHunkRangesStrategy {
-    fn apply(&self, content: &str) -> Result<String> {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
         let lines: Vec<&str> = content.lines().collect();
         let mut result = Vec::new();
 
@@ -518,7 +520,7 @@ impl RepairStrategy for FixMalformedHunkRangesStrategy {
             }
         }
 
-        Ok(result.join("\n"))
+        Ok(Cow::Owned(result.join("\n")))
     }
 
     fn priority(&self) -> u8 {
@@ -534,10 +536,10 @@ impl RepairStrategy for FixMalformedHunkRangesStrategy {
 struct FixMissingFileHeadersStrategy;
 
 impl RepairStrategy for FixMissingFileHeadersStrategy {
-    fn apply(&self, content: &str) -> Result<String> {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
         let lines: Vec<&str> = content.lines().collect();
         if lines.is_empty() {
-            return Ok(content.to_string());
+            return Ok(Cow::Borrowed(content));
         }
 
         let mut result = Vec::new();
@@ -579,7 +581,7 @@ impl RepairStrategy for FixMissingFileHeadersStrategy {
             }
         }
 
-        Ok(result.join("\n"))
+        Ok(Cow::Owned(result.join("\n")))
     }
 
     fn priority(&self) -> u8 {
@@ -597,7 +599,7 @@ impl RepairStrategy for FixMissingFileHeadersStrategy {
 struct FixInconsistentSpacingStrategy;
 
 impl RepairStrategy for FixInconsistentSpacingStrategy {
-    fn apply(&self, content: &str) -> Result<String> {
+    fn apply<'a>(&'a self, content: &'a str) -> Result<Cow<'a, str>> {
         let lines: Vec<&str> = content.lines().collect();
         let mut result = Vec::new();
 
@@ -621,7 +623,7 @@ impl RepairStrategy for FixInconsistentSpacingStrategy {
             }
         }
 
-        Ok(result.join("\n"))
+        Ok(Cow::Owned(result.join("\n")))
     }
 
     fn priority(&self) -> u8 {
